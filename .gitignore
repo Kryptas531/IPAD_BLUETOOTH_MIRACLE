@@ -36,3 +36,6 @@ gha-creds-*.json
 *.zip
 rawprobe/
 SideStore-0.7.0-alpha/
+
+__pycache__/
+*.py[cod]
