@@ -107,7 +107,7 @@ Provider-specific checkpoints are not canonical repository truth.
    - Никогда не начинай изменения на устаревшем (stale) дереве или при расхождении с `origin`.
 
 2. **Ветвление и PR / MR**
-   - Базовая точка — актуальная дефолтная ветка (`main`).
+   - Базовая точка — актуальная дефотная ветка (`main`).
    - Небольшие безопасные правки допускается коммитить прямо в `main` после `pull --rebase`, затем сразу `git push`.
    - Крупные или рискованные изменения выносятся в ветку `feat/<short-name>` (также `fix/<short-name>`, `chore/<short-name>`) от свежего `main`.
    - Регулярно делай `git rebase main` в рабочей ветке. Для слияния открывай Pull Request (GitHub) или Merge Request (GitLab), используй squash-merge и удаляй ветку после merge.
