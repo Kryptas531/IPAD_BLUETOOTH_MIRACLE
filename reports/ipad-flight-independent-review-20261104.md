@@ -1,0 +1,21 @@
+# Independent FLIGHT review — 2026-11-04
+
+**Verdict: BLOCK for reliable play; iOS build and physical acceptance remain unverified.** Reviewed HEAD `80a2c3d7e1668e3aa5343d36e83f5898e3e1b489` against `caf3d5a`, project instructions and SPEC §13. Review is source-level on Linux, not an iOS build.
+
+## Actionable blocker
+
+After receiver silence ≥300 ms, `Controller.expire` sets `needs_neutral`; `receive` rejects every nonzero state until a complete zero arrives (`companion/FlightReceiver/receiver.py`, `expire`/`receive`). The sender sends three neutral frames only on `start`, then continuously sends latest state without feedback (`BTRemote/FlightGamepad.swift`, `flush`). If connectivity returns while gyro is deflected or any button is held, control stays dead until *all* axes, camera, buttons and triggers simultaneously become exactly neutral. This can be especially difficult when the motion baseline is not the resting pose. The watchdog does prevent a stuck input; this is a recovery/availability defect, not a claim of unsafe replay. Minimal fix: add authenticated receiver recovery feedback or an explicit user reconnect/re-arm path that creates a fresh session and sends neutral handshake; do not resume held controls silently. Add an integration test covering a timeout with continuously nonzero flight state and recovery via the chosen mechanism.
+
+## Other findings and acceptance limits
+
+- iOS target is Swift 6 with complete concurrency checking; Linux has no Swift compiler or Xcode here, and macOS-only checks exclude `#if os(iOS)` code. Thus `NWConnection` callbacks, CoreMotion and UIKit actor isolation, Keychain and SwiftUI compilation are not verified. Run the unsigned workflow on the exact feature SHA and inspect xcodebuild diagnostics and IPA artifact before delivery. PR trigger is limited to listed base branches; a feature push alone does not run it.
+- Quaternion mapping uses a fixed baseline, screen-normal roll and orientation-corrected device-Y pitch; recenter clears only LX/LY, generation guards discard late motion callbacks, and inactivity stops the sender. Algebraic unit tests exist but no compiler was available to rerun them. Orientation is captured once from the first connected scene, so rotation or multiple scenes during a session can select a stale/wrong pitch sign. Minimal improvement: use the actual view's window scene and rebaseline on orientation change, or explicitly lock/require landscape and validate both orientations.
+- Hold controls use separate SwiftUI zero-distance drag gestures, and free-surface input uses the existing touch surface. Independent multi-finger arbitration and cancellation on real iPad are not established by receiver state tests; verify simultaneous camera drag, gyro, two triggers and buttons, release/cancel, background and mode changes. Test motion failure and unavailable motion: buttons can still operate when motion is unavailable, but an error stops the whole sender.
+- UDP HMAC, exact packet length, sequence ordering, neutral handshake and timeout are implemented and unit tested. Stop's neutral packet is best-effort and can be skipped when a send is outstanding; the receiver watchdog is the fallback. Receiver restart resets replay history; protocol has no persisted anti-replay across process restarts, so don't claim that stronger property. Key must remain private; UDP status explicitly does not acknowledge the receiver.
+- `vgamepad` emits a virtual Xbox 360 via ViGEmBus; this is technically plausible XInput, not evidence of Windows enumeration, Steam input routing, Ace Combat button mapping, device priority, or acceptable feel. ViGEmBus is archived/EOL and requires a separate installation; perform the actual Windows/iPad/Steam acceptance on authorized hardware. Old IPA `a4649685` does not contain this branch's FLIGHT feature.
+
+## Checks performed
+
+- `python3 -m unittest -v test_receiver` in `companion/FlightReceiver`: **15/15 passed**, including actual localhost UDP, malformed/authentication cases, sequencing, timeout, independent state fields and mocked XInput API.
+- `swift --version`: command not found. No iOS typecheck, Xcode build, driver installation, or hardware/game test was possible in this environment.
+- Git HEAD matched the requested revision at review time. No implementation changes made.
