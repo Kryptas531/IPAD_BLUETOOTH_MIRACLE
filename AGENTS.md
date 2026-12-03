@@ -5,14 +5,8 @@ Single canonical spec: `SPEC.md` (versioned by Git SHA only). Git history is the
 no parallel roadmap/architecture/P2/layout docs.
 
 ## Read order
-1. `AGENTS.md` → 2. `SPEC.md` → 3. active task / active `.pi/` prompt →
+1. `AGENTS.md` → 2. `SPEC.md` → 3. `OWNER_CANON` (`INDEX.md`, `ROUTING.md`) →
 4. directly relevant code and repository state.
-
-Provider-specific files are NOT part of the default MAIN Pi read order.
-
-- `QWEN.md` and `.qwen/*` apply only when Qwen Code itself is explicitly being used.
-- A Pi MAIN session using a Qwen model must NOT treat `QWEN.md` as its runtime instructions.
-- Model family/name does not determine runtime role.
 
 ## Rules
 - Current Git + current `SPEC.md` beat old summaries and old docs.
@@ -26,34 +20,16 @@ Provider-specific files are NOT part of the default MAIN Pi read order.
   `BTRemote/LowEnergy/`, `BTRemote/Classic/`, `BTRemote/HIDInput.swift`, `BTRemote/HIDReports.swift`.
 - Do not continue superlatency work (PARKED, see `SPEC.md` §11) without a separate owner decision.
 - Never commit credentials, downloaded IPA/ZIPs, SideStore data, probes (`rawprobe/`), temp
-  folders (`.qwen/tmp`), or unrelated scratch.
+  folders, or unrelated scratch.
 - Never silently fix unrelated findings.
 
 ## Roles
-- **Builder:** implementation role. In Pi autonomous runs this is `qwen-builder`.
-- **Reviewer:** independent read-only review role. In Pi autonomous runs this is `qwen-reviewer`.
-- **Orchestrator:** the root/main Pi session. Its role comes from the active Pi session and prompt,
-  NOT from model family or provider name.
-- MAIN may run on Qwen, Luna, Sol, or another configured model without changing its role.
-- MAIN coordinates implementation/review and does not act as the routine product-code writer.
-- External CLI subagents such as `claude-code`, `codex-exec`, and `cursor-agent` remain prohibited.
-- `QWEN.md` and `.qwen/*` are Qwen Code runtime material only.
+- Follow model and agent routing in `OWNER_CANON/ROUTING.md`.
+- Do not mix orchestrator/coordinator sessions with unrelated product edits in dirty trees.
 
 ## Merge authorization
-There are two distinct delivery modes:
-
-1. **Manual flow**
-   - builder/reviewer may prepare a PASSed PR;
-   - merge requires a separate explicit owner/ChatGPT merge request.
-
-2. **Owner-invoked Pi `/autopilot`**
-   - invoking `/autopilot` is explicit authorization for that autonomous run;
-   - MAIN may push, create/update PRs, wait for CI, repair repository-fixable failures,
-     and merge automatically once every gate in the active Pi autopilot prompt passes;
-   - no additional owner confirmation is required between PASS, CI GREEN, and normal merge.
-
-Do not reinterpret an active owner-invoked Pi autopilot as manual mode merely because
-the MAIN model is Qwen.
+- Standard flow: verify changes in a feature branch, pass checks/review, and open a PR (never push feature work directly to `main`).
+- After merge, local `main` updates by fast-forward only.
 
 ## Git workflow
 1. fetch + preflight (never assume local `main == origin/main`; if diverged → STOP and report) →
@@ -62,9 +38,7 @@ the MAIN model is Qwen.
 8. independent reviewer reviews committed exact HEAD → 9. reviewer returns PASS /
 CHANGES REQUIRED → 10. builder fixes concrete findings when required →
 11. delivery follows the active mode:
-   - manual flow: stop before merge and wait for explicit merge instruction;
-   - owner-invoked Pi `/autopilot`: merge automatically after all documented review,
-     exact-HEAD CI, mergeability, protection, and manual/hardware gates pass →
+   - follow the active PR merge mode above →
 12. after merge, local `main` updates by fast-forward only.
 
 Do not push feature work directly to `main`. No `reset --hard`, `git clean -fd`, force-push, or
@@ -91,11 +65,7 @@ RISKS:
 ```
 
 ## Task checkpoint
-Provider-specific checkpoints are not canonical repository truth.
-
-- MAIN Pi does not read `.qwen/CHECKPOINT.md` by default.
-- `.qwen/CHECKPOINT.md` is relevant only to an explicitly running Qwen Code workflow.
-- Git state and `SPEC.md` always beat any temporary provider-specific checkpoint.
+Git state and `SPEC.md` are the canonical source of truth; temporary provider-specific checkpoints do not override repository state.
 
 <!-- BEGIN canon:git-workflow (source: canon/git-workflow.md, do not edit here) -->
 # Canonical Git Workflow (GitHub & GitLab)
