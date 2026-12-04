@@ -79,7 +79,7 @@ Git state and `SPEC.md` are the canonical source of truth; temporary provider-sp
 2. **Ветвление и PR / MR**
    - Базовая точка — актуальная дефолтная ветка (`main`).
    - Небольшие безопасные правки допускается коммитить прямо в `main` после `pull --rebase`, затем сразу `git push`.
-   - Крупные или рискованные изменения выносятся в ветку `feat/<short-name>` (также `fix/<short-name>`, `chore/<short-name>`) от свежего `main`.
+   - Крупные или рискованные изменения выносятся от свежего `main` в ветку `<type>/<short-name>-<KEY>` при наличии Jira-ключа (`feat/<short-name>-<KEY>`, `fix/<short-name>-<KEY>`, `chore/<short-name>-<KEY>`, например `feat/k2-odbc-query-DWH-1379`, `fix/register-labels-heatmap-DWH-1378`) или `<type>/<short-name>` без ключа (например `chore/agents-canon`).
    - Регулярно делай `git rebase main` в рабочей ветке. Для слияния открывай Pull Request (GitHub) или Merge Request (GitLab), используй squash-merge и удаляй ветку после merge.
    - Корпоративные GitLab-репозитории: любые изменения инструкций/кода идут строго через ветку и Merge Request, без прямого push в `main`.
 
@@ -94,7 +94,7 @@ Git state and `SPEC.md` are the canonical source of truth; temporary provider-sp
 
 5. **Документация и завершение сессии**
    - Поддерживай `README.md` в актуальном состоянии (что это за репозиторий, как запустить, текущий статус).
-   - Единый файл инструкций для агентов — `AGENTS.md`; `CLAUDE.md` содержит только `@AGENTS.md`.
+   - Единый канонический файл инструкций для агентов — `AGENTS.md` (до 24 KB для `agy`): его нативно читают Antigravity (`agy`), Codex, OpenClaw и Claude (через `CLAUDE.md`, содержащий только `@AGENTS.md`), поэтому отдельный файл инструкций для `agy` не нужен.
 
 6. **Clean exit (GitHub & GitLab)**
    - Чистое рабочее дерево (`git status` clean, без незакоммиченных изменений и untracked-хвостов).
