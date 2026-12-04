@@ -106,6 +106,6 @@ Git state and `SPEC.md` are the canonical source of truth; temporary provider-sp
 
 7. **Доставка на Windows-ноды (`asus` и `huawei`) для Desktop-проверки**
    - Рабочий SoT агентов — `jarvis-v2` (`/home/agent/repos/<repo>`): здесь выполняются правки, офлайн-тесты, коммиты, `secrets-scan.sh`, `push` и MR. Удалённый SoT — GitLab (`gitlab.lime-shop.ru`) / GitHub.
-   - Доставка кода на `asus` и `huawei` делается **строго через Git** (`git fetch origin <branch>` → `git worktree add` / `git checkout <SHA>` / `git pull --ff-only`), **никогда** копированием отдельных файлов поверх Git-репозитория. В `C:\WORK\SCRATCH\` передаются только gitignored артефакты (сырые выгрузки / offline-снимки данных).
-   - Авторизация GitLab на `asus` и `huawei` работает неинтерактивно по SSH-ключу через `url."git@gitlab.lime-shop.ru:".insteadOf "https://gitlab.lime-shop.ru/"` (без PAT на Windows и без окон GCM).
+   - Доставка кода на `asus` и `huawei` делается **строго через Git** (`git fetch` → `git worktree add` / `git checkout <SHA>` / `git pull --ff-only`), **никогда** копированием отдельных файлов поверх Git-репозитория. В `C:\WORK\SCRATCH\` передаются только gitignored артефакты (сырые выгрузки / offline-снимки данных).
+   - Авторизация без PAT и без окон GCM: на `asus` GitLab (`gitlab.lime-shop.ru`) работает неинтерактивно по SSH через `url."git@gitlab.lime-shop.ru:".insteadOf "https://gitlab.lime-shop.ru/"`; на `huawei` ветки забираются напрямую с `jarvis-v2` по SSH (`git fetch ssh://jarvis/home/agent/repos/<repo> <branch>`).
 <!-- END -->
