@@ -103,4 +103,9 @@ Git state and `SPEC.md` are the canonical source of truth; temporary provider-sp
    - `.gitignore` актуален и закрывает секреты, кеши, runtime-артефакты и данные.
    - `README.md` и `STATE.md` (где используется, включая `stories/<KEY>/STATE.md`) обновлены под фактическое состояние.
    - Перед push выполнен secrets scan; все коммиты и теги запушены в `origin` (`git push` / MR открыт и актуален).
+
+7. **Доставка на Windows-ноды (`asus` и `huawei`) для Desktop-проверки**
+   - Рабочий SoT агентов — `jarvis-v2` (`/home/agent/repos/<repo>`): здесь выполняются правки, офлайн-тесты, коммиты, `secrets-scan.sh`, `push` и MR. Удалённый SoT — GitLab (`gitlab.lime-shop.ru`) / GitHub.
+   - Доставка кода на `asus` и `huawei` делается **строго через Git** (`git fetch origin <branch>` → `git worktree add` / `git checkout <SHA>` / `git pull --ff-only`), **никогда** копированием отдельных файлов поверх Git-репозитория. В `C:\WORK\SCRATCH\` передаются только gitignored артефакты (сырые выгрузки / offline-снимки данных).
+   - Авторизация GitLab на `asus` и `huawei` работает неинтерактивно по SSH-ключу через `url."git@gitlab.lime-shop.ru:".insteadOf "https://gitlab.lime-shop.ru/"` (без PAT на Windows и без окон GCM).
 <!-- END -->
