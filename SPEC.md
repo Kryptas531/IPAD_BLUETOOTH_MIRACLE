@@ -46,10 +46,10 @@ not committed; Swift 6.0, strict concurrency complete; iOS deployment target 15.
 Transport: **BLE HID over GATT only.** `BTRemote/LowEnergy/`: `HIDPeripheral.swift`
 (CBPeripheralManager, HID service 0x1812, Report Map, Protocol Mode, Boot Keyboard I/O, report
 references, `*EncryptionRequired`, bootstrap report on subscribe; `sendMouse`/`sendKeyboard`/
-`sendConsumer`/`sendSystemControl`), `HIDProfile.swift` (UUIDs + 303-byte report map: the original 239 bytes plus the additive
-§5.2 gamepad block),
-`HIDReports.swift` (MouseReport, KeyboardReport 8 bytes, ConsumerReport, GamepadReport 7 bytes,
-Keycode enum),
+`sendConsumer`/`sendSystemControl`/`sendGamepad`), `HIDProfile.swift` (UUIDs + static report map:
+the original 239 bytes for Report IDs 1–6 plus the additive Report ID 7 gamepad block),
+`HIDReports.swift` (MouseReport, KeyboardReport 8 bytes, ConsumerReport, GamepadReport — upgraded to
+16 bytes by §5.3, Keycode enum),
 `HIDCentral.swift`.
 
 Bluetooth Classic backend (`BTRemote/Classic/`, IOBluetooth SDP/L2CAP) exists but is **macOS-only**
@@ -82,7 +82,14 @@ granted by §5.2 (Screamer racing gamepad): **additive-only** work in
 `BTRemote/LowEnergy/HIDPeripheral.swift` and `BTRemote/HIDInput.swift` — no existing report, byte,
 struct or behaviour may change there, and `BTRemote/Classic/` stays untouched unless the implementer
 proves it is necessary (§5.2 D). No `Info.plist`/`entitlements.plist` change is expected for §5.2
-(the motion key needed for the racing gyro is already present from §5.1 J).
+(the motion key needed for the racing gyro is already present from §5.1 J). A fourth exception is
+granted by §5.3 (Rally steering wheel): upgrading the Report ID 7 block in
+`BTRemote/LowEnergy/HIDProfile.swift`, `BTRemote/LowEnergy/HIDReports.swift`,
+`BTRemote/LowEnergy/HIDPeripheral.swift`, and `BTRemote/HIDInput.swift` from 7-byte 8-bit axes/3
+buttons to 16-byte 16-bit axes/slider/16 buttons so sim-racing steering and analog pedals have full
+16-bit precision within the 20-byte BLE ATT MTU. The original 239-byte Report IDs 1–6 prefix, all
+legacy report structs, and `BTRemote/Classic/` stay byte-identical and untouched (§5.3 A/B). No
+`Info.plist`/`entitlements.plist` change is required for §5.3.
 
 ## 5. IMPLEMENTED and CONTRACT-DEFINED behavior
 (§5.1 code now EXISTS in current main — implemented per spec `b9caa6d` in `1284aca` with fixes
@@ -471,6 +478,106 @@ and physical acceptance on hardware remains pending.
   dev hosts lack Xcode/`swiftc` (§12), so those tests are compiled and run by macOS GitHub Actions
   (green through `e1edffa`, run `47316052552`), and they prove the mapping only — not what Windows or Steam does
   with the reported axes.
+
+### 5.3 Rally steering wheel (Assetto Corsa Rally) — CONTRACT DEFINED (implementation pending)
+Spec-first contract for holding the iPad facing the user like a steering wheel over pure BLE HID
+(HOGP) for sim-racing titles such as **Assetto Corsa Rally**, with zero Windows companion software
+or drivers required.
+- **A. Protected-boundary exception & HID report upgrade (Report ID 7, 16 bytes).** The §5.2 7-byte
+  8-bit gamepad report (`-127..127` steering, 255 steps total, 3 buttons, no handbrake axis) is too
+  coarse for ±135°–±270° steering-wheel lock and lacks an analog handbrake and rally gear/utility
+  buttons. This contract authorizes upgrading **Report ID 7 only** in
+  `BTRemote/LowEnergy/HIDProfile.swift`, `BTRemote/LowEnergy/HIDReports.swift`,
+  `BTRemote/LowEnergy/HIDPeripheral.swift`, and `BTRemote/HIDInput.swift` while keeping the original
+  239-byte Report IDs 1–6 prefix, all legacy report structs, and `BTRemote/Classic/` **100%
+  byte-identical and untouched**:
+  - Top-level collection stays `Usage Page (Generic Desktop 0x01) / Usage (Joystick 0x04)` so
+    Windows `hidparse`, `joy.cpl`, DirectInput (Wheel controls in Assetto Corsa Rally without
+    XInput gamepad steering filters), and Steam Input enumerate standard axes reliably.
+  - Bare 16-byte little-endian payload (no leading Report ID byte; Report ID 7 carried by the
+    `0x2908` Report Reference descriptor `[7, 1]`), safely within the 20-byte default BLE ATT MTU:
+    - `buttons: UInt16` (2 bytes, `Usage Page Button 0x09`, `Button 1..16`, `1` bit × `16`, zero
+      padding): bits `0..2` remain A/B/X for Screamer (§5.2); bits `3..10` carry rally controls.
+    - `lx: Int16` (`X 0x30`, `-32767..32767`) — **Steering** (`0` = center, positive = clockwise
+      as user faces screen).
+    - `ly: Int16` (`Y 0x31`, `-32767..32767`) — neutral `0`.
+    - `rx: Int16` (`Rx 0x33`, `-32767..32767`) — Screamer floating drag (§5.2 I; neutral `0` in
+      wheel mode).
+    - `ry: Int16` (`Ry 0x34`, `-32767..32767`) — neutral `0`.
+    - `lt: UInt16` (`Z 0x32`, `0..32767`) — **Analog Brake** (LT).
+    - `rt: UInt16` (`Rz 0x35`, `0..32767`) — **Analog Gas** (RT).
+    - `slider: UInt16` (`Slider 0x36`, `0..32767`) — **Analog Handbrake**.
+  - USB HID 1.11 compliance: signed Logical Min/Max `-32767..32767` (`0x16 0x01 0x80`,
+    `0x26 0xFF 0x7F`) for `X/Y/Rx/Ry` and `0..32767` (`0x15 0x00`, `0x26 0xFF 0x7F`) for
+    `Z/Rz/Slider` (avoiding `0xFF 0xFF` which parses as `-1` in signed two's-complement). Every
+    field is strictly clamped before serialization; `GamepadReport.zero` / neutral is 16 zero bytes.
+  - Latest-state-wins backpressure (`GamepadPendingState`), separate `gamepadSubscribedCentrals`
+    tracking, neutral cache seeding, and BLE advertising recovery (§5.2 E/F) remain unchanged.
+- **B. Nested `WHEEL` sub-mode under GAME (no fourth top-level mode).** The top bar stays
+  `[GAME | CONTROL | TOUCH]`. `GameInputMode` gains `.wheel` (`rawValue = "wheel"`, display label
+  `WHEEL`) alongside `.touch`, `.gyro`, `.hybrid`, and `.racing`. Screamer's `.racing` mode remains
+  intact and transparently maps onto the upgraded 16-bit report (`fullScale = 32767`, triggers `0`
+  or `32767`, `slider = 0`).
+- **C. Swing-twist gyro steering with continuous phase unwrapping.**
+  - Reuses the single `GyroAimController` / `CMMotionManager` (`.xArbitraryZVertical`) with
+    `deviceMotionUpdateInterval = 1.0 / 100.0` (100 Hz) and **zero artificial smoothing, filtering,
+    or interpolation** (§5.1 K).
+  - Extracts pure screen-normal twist from `q_rel = baseline⁻¹ ⊗ current` (shortest-arc normalized
+    with `q_rel.w >= 0`): `q_twist = (w: q_rel.w, z: q_rel.z)` →
+    `rawDeg = 2 * atan2(-q_twist.z, q_twist.w) * 180 / π` (clockwise facing screen = positive).
+    Swing-twist isolates Z-twist cleanly even when the iPad is tilted toward the user or pitched
+    slightly mid-turn.
+  - Applies **continuous phase unwrapping** across samples (`step = wrapTo180(rawDeg - prevRawDeg)`,
+    `continuousDeg += step`) so turning past ±180° (e.g. to ±270° in a hairpin) never flips sign
+    to opposite full lock, while staying locked to `baseline` modulo 360° so zero integration drift
+    accumulates and returning to baseline yields exact `0°`.
+  - Steering presets persisted in `AppSettings`:
+    - Lock half-angle presets: **`90°`**, **`135°` (default — 270° lock-to-lock)**, **`180°`**,
+      **`270°`**.
+    - Deadzone: **`1°`**.
+    - Response curve presets: **`Linear (1.0)` (default)** and **`Expo (1.3)`**.
+  - **Instant RECENTER:** resets the baseline attitude and unwrapped turn count and immediately
+    transmits `lx = 0` while preserving all currently held pedals, handbrake, and buttons.
+  - If device motion is unavailable, steering produces no deflection (`lx = 0`), an unavailable
+    notice is shown, and pedals/handbrake/buttons remain usable.
+- **D. Multi-touch UIKit `RallyWheelView` and orientation safety.**
+  - Dedicated iPad cockpit (`BTRemote/RallyWheelView.swift`, guarded `#if canImport(UIKit)` so
+    macOS target stays clean) using raw UIKit multi-touch (`isMultipleTouchEnabled = true`, tracking
+    each `UITouch` independently by `ObjectIdentifier(touch)`) for simultaneous analog pedals,
+    handbrake, and paddles. Releasing or cancelling any touch immediately zeroes **only** that
+    control.
+  - Strict 1-to-1 unambiguous HID mapping (never overlaps with Screamer's bits 0–2):
+    - **Left edge:** vertical analog **BRAKE** pedal strip (`Z 0x32`, `0..32767`), momentary
+      **SHIFT −** paddle (Button 4 / bit 3), momentary **CLUTCH** button (Button 11 / bit 10).
+    - **Right edge:** vertical analog **GAS** pedal strip (`Rz 0x35`, `0..32767`), vertical analog
+      **HANDBRAKE** pull strip (`Slider 0x36`, `0..32767`), momentary **SHIFT +** paddle
+      (Button 5 / bit 4).
+    - **Center cockpit:** live steering arc & degree readout (`-lock°..+lock°`), live Gas / Brake /
+      Handbrake meters, tappable lock-preset badge (`±90°/±135°/±180°/±270°`), curve toggle
+      (`LIN/EXP`), prominent **RECENTER** button, compact momentary rally utility buttons
+      (**RESET** Button 6 / bit 5, **CAM** Button 7 / bit 6, **WIPER** Button 8 / bit 7,
+      **LIGHTS** Button 9 / bit 8, **MENU** Button 10 / bit 9), motion-unavailable notice, and a
+      subtle iPad Rotation Lock tip.
+  - **Orientation safety:** `GAME` `.wheel` and `.racing` modes render in **all orientations**
+    (never reverting to `TrackpadPanel` if iOS auto-rotates while turning the wheel past 60°).
+- **E. Neutralization lifecycle & Windows re-pair note.**
+  - Full 16-byte `GamepadReport.zero` neutralization is sent on switching out of `.wheel`/`.racing`,
+    leaving `GAME`, `scenePhase != .active`, view disappear, BLE disconnect, gamepad characteristic
+    unsubscribe, or HID service reset. Touch end/cancel neutralizes only the released control;
+    motion unavailable clears `lx` only.
+  - **Windows descriptor cache (§5.2 M applies):** because Report ID 7 changes from 7 bytes to 16
+    bytes, a Windows PC that previously paired BTRemote may retain the cached descriptor until the
+    user removes the paired BTRemote Bluetooth device in Windows Settings and pairs it once again.
+- **F. Tests and claim boundaries.**
+  - Dependency-free Swift 6 unit tests in `BTRemoteTests/GamepadTests.swift` cover: 239-byte legacy
+    prefix identity, Report ID 7 HID 1.11 descriptor bytes, 16-byte little-endian serialization &
+    clamping, swing-twist clockwise/CCW, continuous phase unwrapping past ±180° to ±270° and exact
+    zero-drift return to `0°`, tilted baseline (65° pitch) + pitch wobble rejection, `q`/`-q`
+    equivalence, lock & linear/expo curve presets, recenter preserving held pedals/handbrake/buttons,
+    Screamer `RacingSourceState` 16-bit compatibility, and latest-state-wins backpressure /
+    unsubscribe isolation.
+  - Claim boundary: CI compilation and unit tests only; hardware behavior on iPad + Windows +
+    Assetto Corsa Rally remains pending owner acceptance (§9 item 13).
 
 ## 6. MEASURED facts
 (From the one good physical run, iPad Air 11" M2 2024 + Windows, 2026-09-20 — do not extend these.)
@@ -988,9 +1095,26 @@ can pass it.)
   gas, brake and all buttons release;
   (g) afterwards re-run a spot check from items 4–7 and item 11 to confirm the existing mouse,
   keyboard, DECK, Direct Input and advertising-recovery behaviour is completely unchanged.
+- 13. Rally steering wheel — Assetto Corsa Rally (§5.3) — physical checks only, on the real iPad +
+  Windows PC (install CI-built unsigned `.ipa` via SideStore first; none of these is implied by CI):
+  (a) **Windows enumeration & `joy.cpl`:** remove and re-pair BTRemote once in Windows Bluetooth
+  settings (§5.2 M / §5.3 E) so Windows reads the 16-byte Report ID 7 descriptor; verify `joy.cpl`
+  shows smooth 16-bit X axis (steering), Z axis (brake), Rz axis (gas), Slider (handbrake), and
+  Buttons 1–16;
+  (b) **Steering wheel rotation & unwrapping:** select `GAME → WHEEL`, enable iPad Rotation Lock,
+  press `RECENTER`, turn clockwise/CCW facing the screen and confirm smooth right/left steering in
+  Assetto Corsa Rally (`Options > Controls`, Wheel/DirectInput binding), including turning past
+  ±180° with `±270°` lock without sign-flip and returning to exact `0°` center with zero drift;
+  (c) **Multi-touch pedals, handbrake & paddles:** hold simultaneous Brake + Gas (trail-braking),
+  pull analog Handbrake, and tap Shift− / Shift+ paddles and Clutch / Reset / Cam / Wiper / Lights /
+  Menu buttons; confirm 1-to-1 independent analog modulation and button press/release;
+  (d) **RECENTER isolation & neutralization:** press `RECENTER` while holding gas/brake/button and
+  confirm steering snaps to `0` without releasing held controls; then exit `WHEEL` / `GAME` or
+  background the app and confirm every axis, pedal, slider, and button returns to neutral `0`;
+  (e) **Regression spot-check:** verify Screamer `RACING` mode, `CONTROL` mouse/keyboard, and BLE
+  advertising recovery (§9 item 11) stay intact.
 - Ready = all mandatory items (former MVP table 1–14) plus items 9–11 work AND lock-screen
-  acceptance passes; item 12 is now required for acceptance once the CI-built implementation is
-  installed on the iPad.
+  acceptance passes; items 12–13 cover racing/rally gamepad acceptance once installed on the iPad.
 - **Status: acceptance test NOT PASSED** — never fully run; awaiting the user's physical session.
 
 ## 10. Known regressions / limitations
