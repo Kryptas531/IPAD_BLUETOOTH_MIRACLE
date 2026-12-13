@@ -69,8 +69,8 @@ extension ReportID {
 }
 
 /// HID report map: the original 239 bytes (report IDs 1–6, byte-identical to the
-/// pre-§5.2 map) plus the strictly additive fixed-length gamepad block (report ID 7),
-/// 303 bytes in total.
+/// pre-§5.2 map) plus the fixed-length 16-byte gamepad/wheel block (report ID 7,
+/// SPEC §5.2 & §5.3), 303 bytes in total.
 extension HIDProfile {
     static let reportMapData = Data([
         // mouse, Report ID 1 (52 bytes)
@@ -203,41 +203,40 @@ extension HIDProfile {
         0xC0, //   End Collection
         0xC0, // End Collection
 
-        // gamepad (Screamer racing, SPEC §5.2), Report ID 7: strictly additive block
-        // appended after the unchanged 239 bytes above. One fixed-length input report
-        // carries the whole controller state: 1 button byte + 4 signed axis bytes +
-        // 2 unsigned trigger bytes = 7 bytes.
+        // gamepad / rally steering wheel (SPEC §5.2 & §5.3), Report ID 7: appended
+        // after the unchanged 239 bytes above. One fixed-length 16-byte input report
+        // carries the whole controller state: 16 buttons (2 bytes) + 4 signed 16-bit
+        // axes (8 bytes) + 3 unsigned 16-bit triggers/slider (6 bytes) = 16 bytes.
         0x05, 0x01, // Usage Page (Generic Desktop)
-        0x09, 0x04, // Usage (Game Pad)
+        0x09, 0x04, // Usage (Joystick)
         0xA1, 0x01, // Collection (Application)
         0x85, 0x07, //   Report ID (7)
         0x05, 0x09, //   Usage Page (Button)
         0x19, 0x01, //   Usage Min (Button 1)
-        0x29, 0x03, //   Usage Max (Button 3)
-        0x75, 0x01, //   Report Size (1)
-        0x95, 0x03, //   Report Count (3)
+        0x29, 0x10, //   Usage Max (Button 16)
         0x15, 0x00, //   Logical Min (0)
         0x25, 0x01, //   Logical Max (1)
-        0x81, 0x02, //   Input (Data,Var,Abs): 3 ability bits
-        0x75, 0x05, //   Report Size (5)
-        0x95, 0x01, //   Report Count (1)
-        0x81, 0x03, //   Input (Const,Var,Abs): reserved bits, always sent 0
+        0x75, 0x01, //   Report Size (1)
+        0x95, 0x10, //   Report Count (16)
+        0x81, 0x02, //   Input (Data,Var,Abs): 16 buttons (2 bytes, zero padding)
         0x05, 0x01, //   Usage Page (Generic Desktop)
-        0x09, 0x30, //   Usage (X)  = lx, steering from the recentered baseline
-        0x09, 0x31, //   Usage (Y)  = ly, reserved, stays neutral
-        0x09, 0x33, //   Usage (Rx) = rx, floating free-surface drag
-        0x09, 0x34, //   Usage (Ry) = ry, reserved, stays neutral
-        0x75, 0x08, //   Report Size (8)
+        0x09, 0x30, //   Usage (X)  = lx, steering
+        0x09, 0x31, //   Usage (Y)  = ly, neutral 0
+        0x09, 0x33, //   Usage (Rx) = rx, Screamer floating drag
+        0x09, 0x34, //   Usage (Ry) = ry, neutral 0
+        0x16, 0x01, 0x80, // Logical Min (-32767)
+        0x26, 0xFF, 0x7F, // Logical Max (32767)
+        0x75, 0x10, //   Report Size (16)
         0x95, 0x04, //   Report Count (4)
-        0x15, 0x81, //   Logical Min (-127)
-        0x25, 0x7F, //   Logical Max (127)
-        0x81, 0x02, //   Input (Data,Var,Abs): four signed axes
-        0x09, 0x32, //   Usage (Z)  = lt, brake
-        0x09, 0x35, //   Usage (Rz) = rt, gas
-        0x95, 0x02, //   Report Count (2)
+        0x81, 0x02, //   Input (Data,Var,Abs): four signed 16-bit axes (8 bytes)
+        0x09, 0x32, //   Usage (Z)      = lt, analog brake
+        0x09, 0x35, //   Usage (Rz)     = rt, analog gas
+        0x09, 0x36, //   Usage (Slider) = slider, analog handbrake
         0x15, 0x00, //   Logical Min (0)
-        0x26, 0xFF, 0x00, // Logical Max (255)
-        0x81, 0x02, //   Input (Data,Var,Abs): two unsigned trigger axes
+        0x26, 0xFF, 0x7F, // Logical Max (32767)
+        0x75, 0x10, //   Report Size (16)
+        0x95, 0x03, //   Report Count (3)
+        0x81, 0x02, //   Input (Data,Var,Abs): three unsigned 16-bit triggers/slider (6 bytes)
         0xC0 // End Collection
     ])
 }
