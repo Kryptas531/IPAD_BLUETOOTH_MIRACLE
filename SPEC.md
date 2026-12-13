@@ -30,8 +30,10 @@ mouse, typing, game (aim) input and Windows controls.
 ## 3. Target hardware / deployment
 - Primary target: **iPad Air 11-inch (M2, 2024) + Windows 10/11 PC** with Bluetooth LE
   (physical device must be BLE-capable; old `docs/PHYSICAL_TEST.md` pre-checks, migrated).
-- iPad = BLE HID-over-GATT (HOGP) peripheral (keyboard + mouse + consumer); Windows = ordinary
-  Bluetooth HID host. No Windows-side software in current scope.
+- iPad = BLE HID-over-GATT (HOGP) peripheral (keyboard + mouse + consumer + gamepad); Windows =
+  ordinary Bluetooth HID host. Core BLE HID input needs no Windows software; an optional local-LAN
+  Windows foreground helper (`companion/WindowsForeground`, §7.2) exists for automatic per-app
+  CONTROL layout switching (signalling only, carries no input).
 - No paid Apple Developer Program: build = unsigned IPA via GitHub Actions; install via
   SideStore/Sideloadly (re-sign on device with free Apple ID).
 - Imported upstream extras (iPhone remote UI, Bluetooth Classic backend, TV-remote DPad) are
@@ -44,10 +46,10 @@ not committed; Swift 6.0, strict concurrency complete; iOS deployment target 15.
 Transport: **BLE HID over GATT only.** `BTRemote/LowEnergy/`: `HIDPeripheral.swift`
 (CBPeripheralManager, HID service 0x1812, Report Map, Protocol Mode, Boot Keyboard I/O, report
 references, `*EncryptionRequired`, bootstrap report on subscribe; `sendMouse`/`sendKeyboard`/
-`sendConsumer`/`sendSystemControl`), `HIDProfile.swift` (UUIDs + 303-byte report map: the original 239 bytes plus the additive
-§5.2 gamepad block),
-`HIDReports.swift` (MouseReport, KeyboardReport 8 bytes, ConsumerReport, GamepadReport 7 bytes,
-Keycode enum),
+`sendConsumer`/`sendSystemControl`/`sendGamepad`), `HIDProfile.swift` (UUIDs + static report map:
+the original 239 bytes for Report IDs 1–6 plus the additive Report ID 7 gamepad block),
+`HIDReports.swift` (MouseReport, KeyboardReport 8 bytes, ConsumerReport, GamepadReport — upgraded to
+16 bytes by §5.3, Keycode enum),
 `HIDCentral.swift`.
 
 Bluetooth Classic backend (`BTRemote/Classic/`, IOBluetooth SDP/L2CAP) exists but is **macOS-only**
@@ -66,7 +68,7 @@ right)`, `move(dx:dy:)`, `scroll(wheel)`, `keyReports(for:modifiers:)`; ASCII→
 `mapASCII`/`_symbolKeys`).
 
 **Protected boundary (do not modify without a proven, explicitly stated need + focused review):**
-`BTRemote/LowEnergy/`, `BTRemote/Classic/`, `BTRemote/HIDInput.swift`, `BTRemote/HIDReports.swift`
+`BTRemote/LowEnergy/`, `BTRemote/Classic/`, `BTRemote/HIDInput.swift`, `BTRemote/LowEnergy/HIDReports.swift`
 — plus `BTRemote/Resources/*.json` (not in git; downloaded during CI by
 `ci_scripts/ci_post_clone.sh` from `NordicSemiconductor/bluetooth-numbers-database`, verified by
 reading the script) and `BTRemote/Info.plist`/`entitlements.plist` (contents not read in prior
@@ -80,18 +82,25 @@ granted by §5.2 (Screamer racing gamepad): **additive-only** work in
 `BTRemote/LowEnergy/HIDPeripheral.swift` and `BTRemote/HIDInput.swift` — no existing report, byte,
 struct or behaviour may change there, and `BTRemote/Classic/` stays untouched unless the implementer
 proves it is necessary (§5.2 D). No `Info.plist`/`entitlements.plist` change is expected for §5.2
-(the motion key needed for the racing gyro is already present from §5.1 J).
+(the motion key needed for the racing gyro is already present from §5.1 J). A fourth exception is
+granted by §5.3 (Rally steering wheel): upgrading the Report ID 7 block in
+`BTRemote/LowEnergy/HIDProfile.swift`, `BTRemote/LowEnergy/HIDReports.swift`,
+`BTRemote/LowEnergy/HIDPeripheral.swift`, and `BTRemote/HIDInput.swift` from 7-byte 8-bit axes/3
+buttons to 16-byte 16-bit axes/slider/16 buttons so sim-racing steering and analog pedals have full
+16-bit precision within the 20-byte BLE ATT MTU. The original 239-byte Report IDs 1–6 prefix, all
+legacy report structs, and `BTRemote/Classic/` stay byte-identical and untouched (§5.3 A/B). No
+`Info.plist`/`entitlements.plist` change is required for §5.3.
 
 ## 5. IMPLEMENTED and CONTRACT-DEFINED behavior
 (§5.1 code now EXISTS in current main — implemented per spec `b9caa6d` in `1284aca` with fixes
 `28867db`/`aa4443c`; CI green run `36203590465`; merged `c89997f` via PR #10. The only
 outstanding item for gyro aim is the owner's §9 hardware acceptance, not code. Swift compilation
-was never possible locally — Windows without Xcode/swift — so build verification = CI only,
+was never possible locally — local Linux/Windows dev hosts lack Xcode/`swiftc` — so build verification = CI only,
 see §12.)
 - **BLE pairing:** iPad auto-advertises HID on launch; Windows pairs it as a standard BT
   keyboard+mouse; connection state visible in app (`SetupView`/`NotConnectedView`).
   IMPLEMENTED + MEASURED (user confirmed basic path finger→BLE→Windows + typing on hardware).
-- **BLE advertising recovery (CONTRACT DEFINED ONLY — not implemented; §9 item 11):** whenever the
+- **BLE advertising recovery (IMPLEMENTED + CI-BUILT — PR #22 `d651414`; physical verification pending; §9 item 11):** whenever the
   CoreBluetooth peripheral-manager state leaves `.poweredOn` and later returns to `.poweredOn`,
   and auto-advertising is still authorized (`AppSettings.autoAdvertiseKey`,
   `BTRemote/BTRemoteApp.swift`), the app must restore its HID service as needed and resume
@@ -234,7 +243,7 @@ CI run `36203590465`, merged `c89997f`); the A–L clauses below remain the cont
   (technically required for CoreMotion device attitude; the key is absent as of `dbe36ab`); the
   other permitted exception is `NSLocalNetworkUsageDescription` as defined in §4/§7.2.
   Both keys require focused review. `BTRemote/entitlements.plist`, `BTRemote/LowEnergy/`,
-  `BTRemote/Classic/`, `BTRemote/HIDInput.swift` and `BTRemote/HIDReports.swift` stay untouched.
+  `BTRemote/Classic/`, `BTRemote/HIDInput.swift` and `BTRemote/LowEnergy/HIDReports.swift` stay untouched.
 - **K. No artificial smoothing, filtering or latency** may be added to the input pipeline.
 - **L. Verification:** implementation may claim CI only. Do not claim gyro aim works until the
   owner has run the §9 hardware acceptance including GAME gyro; until then it stays
@@ -259,17 +268,14 @@ step passed, and `bfb3231`/`4fa3506` corrected that build error.
 CI build is not functional verification. The §9 item 12 hardware acceptance — including the Windows
 descriptor-cache remove/re-pair action (§5.2 M) and the physical Screamer test — is still outstanding,
 so nothing in this section may be described as working on hardware yet.
-**Source implemented, CI and physical verification outstanding:** §5.2 H has been re-specified
-(steering = signed rotation about the device screen-normal, see H) and that mapping is now
-implemented in source by `7be857e` (`fix(game): restore wheel steering and recenter [spec 9adfd9d]`,
-branch `fix/racing-wheel-steering`), which follows spec commit `9adfd9d` as required by the rule at
-the top of this file. The dependency-free regression tests required by §5.2 N are added in
-`BTRemoteTests/GamepadTests.swift` and call that same production seam
-(`RacingMapper.screenNormalDegrees`, `RacingSourceState.recenterSteering()` in
-`BTRemote/GyroAim.swift`). The CI evidence recorded above belongs to the pre-wheel-fix code:
-neither `7be857e` nor those tests has been compiled or run on this Windows host (no Xcode/swift,
-§12) and no CI run has built them yet, so the wheel steering/recenter work stays
-"implemented in source, CI and physical verification pending".
+**Wheel-steering fix implemented and CI-built (PR #25 `34bfea8`; physical verification pending):**
+§5.2 H was re-specified (steering = signed rotation about the device screen-normal, see H) and
+implemented in `7be857e` (`fix(game): restore wheel steering and recenter [spec 9adfd9d]`, merged
+via PR #25 `34bfea8`) with dependency-free regression tests in `BTRemoteTests/GamepadTests.swift`
+calling the production seam (`RacingMapper.screenNormalDegrees`, `RacingSourceState.recenterSteering()`
+in `BTRemote/GyroAim.swift`). The updated code and tests are CI-built and passing on `main`
+through `e1edffa` (run `47316052552`); local Linux/Windows dev hosts lack Xcode/`swiftc` (§12),
+and physical acceptance on hardware remains pending.
 - **A. Why the protected HID exception is technically necessary.** Screamer needs **analog**
   steering plus **analog** gas/brake plus separate action buttons, usable at the same time. The
   existing HID surface cannot express that: `MouseReport` (`BTRemote/LowEnergy/HIDReports.swift`)
@@ -453,9 +459,9 @@ neither `7be857e` nor those tests has been compiled or run on this Windows host 
 - **N. Tests and claim boundaries.** Implementation adds dependency-free coverage for the byte-exact
   gamepad encoding (field order, widths, signedness, clamping at full scale) and for latest-state-wins
   backpressure (a second state produced before the notification is acknowledged replaces the pending
-  one; no duplicated, queued or replayed gamepad reports). Swift cannot be compiled on this Windows
-  machine (no Xcode/swift, §12), so implementation may claim **CI build only** — which it now has
-  (runs `36372951698` / `36373205510`). It must not claim that Screamer recognises the device, that
+  one; no duplicated, queued or replayed gamepad reports). Swift cannot be compiled on local
+  Linux/Windows dev hosts (no Xcode/`swiftc`, §12), so implementation may claim **CI build only**
+  (runs `36372951698`, `36373205510`, and through `e1edffa` run `47316052552`). It must not claim that Screamer recognises the device, that
   steering / gas / brake / ability buttons behave, or any latency or feel result. Until the owner
   completes the new §9 item 12 hardware session, this stays "implemented in source, CI-built, physical
   verification pending". No PR text may assert gamepad functionality as verified.
@@ -468,10 +474,110 @@ neither `7be857e` nor those tests has been compiled or run on this Windows host 
   rotation about the device screen normal, a neutral and a held starting orientation, an exact
   return to the recorded baseline, q/-q equivalent orientations, RECENTER clearing LX while the held
   pedals and ability buttons are preserved, and a pure device-X (somersault) rotation not producing
-  steering — every one of those cases is now covered by a check in that harness. Swift still cannot be
-  compiled on this Windows machine (§12), so those tests have not been compiled or run locally: they
-  are to be compiled and run by CI, and they prove the mapping only — not what Windows or Steam does
+  steering — every one of those cases is now covered by a check in that harness. Local Linux/Windows
+  dev hosts lack Xcode/`swiftc` (§12), so those tests are compiled and run by macOS GitHub Actions
+  (green through `e1edffa`, run `47316052552`), and they prove the mapping only — not what Windows or Steam does
   with the reported axes.
+
+### 5.3 Rally steering wheel (Assetto Corsa Rally) — CONTRACT DEFINED (implementation pending)
+Spec-first contract for holding the iPad facing the user like a steering wheel over pure BLE HID
+(HOGP) for sim-racing titles such as **Assetto Corsa Rally**, with zero Windows companion software
+or drivers required.
+- **A. Protected-boundary exception & HID report upgrade (Report ID 7, 16 bytes).** The §5.2 7-byte
+  8-bit gamepad report (`-127..127` steering, 255 steps total, 3 buttons, no handbrake axis) is too
+  coarse for ±135°–±270° steering-wheel lock and lacks an analog handbrake and rally gear/utility
+  buttons. This contract authorizes upgrading **Report ID 7 only** in
+  `BTRemote/LowEnergy/HIDProfile.swift`, `BTRemote/LowEnergy/HIDReports.swift`,
+  `BTRemote/LowEnergy/HIDPeripheral.swift`, and `BTRemote/HIDInput.swift` while keeping the original
+  239-byte Report IDs 1–6 prefix, all legacy report structs, and `BTRemote/Classic/` **100%
+  byte-identical and untouched**:
+  - Top-level collection stays `Usage Page (Generic Desktop 0x01) / Usage (Joystick 0x04)` so
+    Windows `hidparse`, `joy.cpl`, DirectInput (Wheel controls in Assetto Corsa Rally without
+    XInput gamepad steering filters), and Steam Input enumerate standard axes reliably.
+  - Bare 16-byte little-endian payload (no leading Report ID byte; Report ID 7 carried by the
+    `0x2908` Report Reference descriptor `[7, 1]`), safely within the 20-byte default BLE ATT MTU:
+    - `buttons: UInt16` (2 bytes, `Usage Page Button 0x09`, `Button 1..16`, `1` bit × `16`, zero
+      padding): bits `0..2` remain A/B/X for Screamer (§5.2); bits `3..10` carry rally controls.
+    - `lx: Int16` (`X 0x30`, `-32767..32767`) — **Steering** (`0` = center, positive = clockwise
+      as user faces screen).
+    - `ly: Int16` (`Y 0x31`, `-32767..32767`) — neutral `0`.
+    - `rx: Int16` (`Rx 0x33`, `-32767..32767`) — Screamer floating drag (§5.2 I; neutral `0` in
+      wheel mode).
+    - `ry: Int16` (`Ry 0x34`, `-32767..32767`) — neutral `0`.
+    - `lt: UInt16` (`Z 0x32`, `0..32767`) — **Analog Brake** (LT).
+    - `rt: UInt16` (`Rz 0x35`, `0..32767`) — **Analog Gas** (RT).
+    - `slider: UInt16` (`Slider 0x36`, `0..32767`) — **Analog Handbrake**.
+  - USB HID 1.11 compliance: signed Logical Min/Max `-32767..32767` (`0x16 0x01 0x80`,
+    `0x26 0xFF 0x7F`) for `X/Y/Rx/Ry` and `0..32767` (`0x15 0x00`, `0x26 0xFF 0x7F`) for
+    `Z/Rz/Slider` (avoiding `0xFF 0xFF` which parses as `-1` in signed two's-complement). Every
+    field is strictly clamped before serialization; `GamepadReport.zero` / neutral is 16 zero bytes.
+  - Latest-state-wins backpressure (`GamepadPendingState`), separate `gamepadSubscribedCentrals`
+    tracking, neutral cache seeding, and BLE advertising recovery (§5.2 E/F) remain unchanged.
+- **B. Nested `WHEEL` sub-mode under GAME (no fourth top-level mode).** The top bar stays
+  `[GAME | CONTROL | TOUCH]`. `GameInputMode` gains `.wheel` (`rawValue = "wheel"`, display label
+  `WHEEL`) alongside `.touch`, `.gyro`, `.hybrid`, and `.racing`. Screamer's `.racing` mode remains
+  intact and transparently maps onto the upgraded 16-bit report (`fullScale = 32767`, triggers `0`
+  or `32767`, `slider = 0`).
+- **C. Swing-twist gyro steering with continuous phase unwrapping.**
+  - Reuses the single `GyroAimController` / `CMMotionManager` (`.xArbitraryZVertical`) with
+    `deviceMotionUpdateInterval = 1.0 / 100.0` (100 Hz) and **zero artificial smoothing, filtering,
+    or interpolation** (§5.1 K).
+  - Extracts pure screen-normal twist from `q_rel = baseline⁻¹ ⊗ current` (shortest-arc normalized
+    with `q_rel.w >= 0`): `q_twist = (w: q_rel.w, z: q_rel.z)` →
+    `rawDeg = 2 * atan2(-q_twist.z, q_twist.w) * 180 / π` (clockwise facing screen = positive).
+    Swing-twist isolates Z-twist cleanly even when the iPad is tilted toward the user or pitched
+    slightly mid-turn.
+  - Applies **continuous phase unwrapping** across samples (`step = wrapTo180(rawDeg - prevRawDeg)`,
+    `continuousDeg += step`) so turning past ±180° (e.g. to ±270° in a hairpin) never flips sign
+    to opposite full lock, while staying locked to `baseline` modulo 360° so zero integration drift
+    accumulates and returning to baseline yields exact `0°`.
+  - Steering presets persisted in `AppSettings`:
+    - Lock half-angle presets: **`90°`**, **`135°` (default — 270° lock-to-lock)**, **`180°`**,
+      **`270°`**.
+    - Deadzone: **`1°`**.
+    - Response curve presets: **`Linear (1.0)` (default)** and **`Expo (1.3)`**.
+  - **Instant RECENTER:** resets the baseline attitude and unwrapped turn count and immediately
+    transmits `lx = 0` while preserving all currently held pedals, handbrake, and buttons.
+  - If device motion is unavailable, steering produces no deflection (`lx = 0`), an unavailable
+    notice is shown, and pedals/handbrake/buttons remain usable.
+- **D. Multi-touch UIKit `RallyWheelView` and orientation safety.**
+  - Dedicated iPad cockpit (`BTRemote/RallyWheelView.swift`, guarded `#if canImport(UIKit)` so
+    macOS target stays clean) using raw UIKit multi-touch (`isMultipleTouchEnabled = true`, tracking
+    each `UITouch` independently by `ObjectIdentifier(touch)`) for simultaneous analog pedals,
+    handbrake, and paddles. Releasing or cancelling any touch immediately zeroes **only** that
+    control.
+  - Strict 1-to-1 unambiguous HID mapping (never overlaps with Screamer's bits 0–2):
+    - **Left edge:** vertical analog **BRAKE** pedal strip (`Z 0x32`, `0..32767`), momentary
+      **SHIFT −** paddle (Button 4 / bit 3), momentary **CLUTCH** button (Button 11 / bit 10).
+    - **Right edge:** vertical analog **GAS** pedal strip (`Rz 0x35`, `0..32767`), vertical analog
+      **HANDBRAKE** pull strip (`Slider 0x36`, `0..32767`), momentary **SHIFT +** paddle
+      (Button 5 / bit 4).
+    - **Center cockpit:** live steering arc & degree readout (`-lock°..+lock°`), live Gas / Brake /
+      Handbrake meters, tappable lock-preset badge (`±90°/±135°/±180°/±270°`), curve toggle
+      (`LIN/EXP`), prominent **RECENTER** button, compact momentary rally utility buttons
+      (**RESET** Button 6 / bit 5, **CAM** Button 7 / bit 6, **WIPER** Button 8 / bit 7,
+      **LIGHTS** Button 9 / bit 8, **MENU** Button 10 / bit 9), motion-unavailable notice, and a
+      subtle iPad Rotation Lock tip.
+  - **Orientation safety:** `GAME` `.wheel` and `.racing` modes render in **all orientations**
+    (never reverting to `TrackpadPanel` if iOS auto-rotates while turning the wheel past 60°).
+- **E. Neutralization lifecycle & Windows re-pair note.**
+  - Full 16-byte `GamepadReport.zero` neutralization is sent on switching out of `.wheel`/`.racing`,
+    leaving `GAME`, `scenePhase != .active`, view disappear, BLE disconnect, gamepad characteristic
+    unsubscribe, or HID service reset. Touch end/cancel neutralizes only the released control;
+    motion unavailable clears `lx` only.
+  - **Windows descriptor cache (§5.2 M applies):** because Report ID 7 changes from 7 bytes to 16
+    bytes, a Windows PC that previously paired BTRemote may retain the cached descriptor until the
+    user removes the paired BTRemote Bluetooth device in Windows Settings and pairs it once again.
+- **F. Tests and claim boundaries.**
+  - Dependency-free Swift 6 unit tests in `BTRemoteTests/GamepadTests.swift` cover: 239-byte legacy
+    prefix identity, Report ID 7 HID 1.11 descriptor bytes, 16-byte little-endian serialization &
+    clamping, swing-twist clockwise/CCW, continuous phase unwrapping past ±180° to ±270° and exact
+    zero-drift return to `0°`, tilted baseline (65° pitch) + pitch wobble rejection, `q`/`-q`
+    equivalence, lock & linear/expo curve presets, recenter preserving held pedals/handbrake/buttons,
+    Screamer `RacingSourceState` 16-bit compatibility, and latest-state-wins backpressure /
+    unsubscribe isolation.
+  - Claim boundary: CI compilation and unit tests only; hardware behavior on iPad + Windows +
+    Assetto Corsa Rally remains pending owner acceptance (§9 item 13).
 
 ## 6. MEASURED facts
 (From the one good physical run, iPad Air 11" M2 2024 + Windows, 2026-09-20 — do not extend these.)
@@ -746,8 +852,8 @@ this; each layout below is a variant of that same CONTROL surface, not a new mod
   credentials" rule applies).
   This clause records the exact wire contract both sides implement
   (`companion/WindowsForeground/`, `BTRemote/WindowsForeground.swift`); it does **not** certify
-  verification — the Swift client has never been compiled locally (no Xcode/swift on this Windows
-  machine); CI compiles it successfully in runs `36372951698` / `36373205510`, so compilation is
+  verification — local Linux/Windows dev hosts lack Xcode/`swiftc`; macOS GitHub Actions compiles
+  the Swift client successfully (runs `36372951698` through `47316052552`), so compilation is
   CI-evidenced only: behaviour remains unverified and physical acceptance stays outstanding
   (§9 item 10).
   The iPad requests the iOS local-network permission (`NSLocalNetworkUsageDescription`, §4) only
@@ -816,8 +922,8 @@ this; each layout below is a variant of that same CONTROL surface, not a new mod
 - **H. Relationship to existing scope.** This makes the previously non-goaled "Windows companion /
   WebSocket transport" and "dynamic per-app panels" items (§11, §13) **approved, specified and
   implemented in source — but not verified**: the C# helper builds and its dependency-free tests
-  pass on this Windows machine, the Swift client has never been compiled locally (no Xcode/swift
-  here; CI builds it in runs `36372951698` / `36373205510`) and no §7.2 behaviour has been tested on
+  pass on Windows (.NET 8), while the Swift client is compiled on macOS GitHub Actions (local
+  Linux/Windows dev hosts lack Xcode/`swiftc`; CI runs `36372951698` through `47316052552`) and no §7.2 behaviour has been tested on
   real hardware. The core product line stays exactly "IPAD → BLE HID → WINDOWS"; the helper sits
   beside that path and only selects which layout the
   iPad presents, it never carries input.
@@ -849,26 +955,22 @@ companion app, secure local pairing and per-app/foreground layout contract are d
 commit `fb77782` and implemented by commit `c8babce` (`feat(windows): configure foreground app
 layouts [spec fb77782]`): Windows C# helper + iPad `BTRemote/WindowsForeground.swift` + the
 user-editable JSON layout document from §7.2 F. Nothing in §7.2 may be called verified:
-the C# helper builds and its dependency-free tests pass locally (67 checks); Swift cannot be
-compiled on this Windows machine, so the iOS client has never been built locally and its CI build
-now exists (runs `36372951698` / `36373205510`), but its behaviour is unverified and §9 item 10
+the C# helper builds and its dependency-free tests pass on Windows (67 checks); local Linux/Windows
+dev hosts lack Xcode/`swiftc`, so the iOS client is built on macOS GitHub Actions (runs
+`36372951698` through `47316052552`), its behaviour remains unverified, and §9 item 10
 stays outstanding.
 The next bounded task was the operator-requested **Screamer racing gamepad** contract (§5.2): the
 additive Report ID 7 composite gamepad report and the nested RACING sub-mode under GAME. It is a
 new item added to the list above and does not re-order it: stage 5 (§7.2) verification stays
-outstanding exactly as described above. §5.2 is now implemented in source — commits `8e9cc6b`
-(`feat(game): implement Screamer racing gamepad [spec e8a62aa]`) and fixes `bfb3231`
-(`fix(game): iterate gamepad subscriber set [spec e8a62aa]`) and `4fa3506`
-(`fix(game): hide racing controls outside racing [spec e8a62aa]`), all following spec `e8a62aa` and
-following the §4 protected-path exception exactly as written there; merged `30ccaaa` via PR #23.
-The repaired code **is built**: workflow_dispatch run `36372951698` passed Test → Build → Package →
-Upload on implementation HEAD `6c746a6f14a25c08063694b21796f667471a7602`, and push run `36373205510`
-passed the same jobs on merge commit `30ccaaa3be6f902a4eb91f7954f322d508f830c6`; the unsigned
-`.ipa` is in the run artifacts. (Historical, superseded: run `36371784190` at `8e9cc6b` FAILED in the
-app build with `Set<UUID>.keys`, Test step passed; `bfb3231`/`4fa3506` fixed that.)
+outstanding exactly as described above. §5.2 is implemented in source — initial commits `8e9cc6b` +
+fixes `bfb3231` / `4fa3506` [spec `e8a62aa`], merged `30ccaaa` via PR #23, followed by the
+screen-normal steering + recenter update `7be857e` + tests [spec `9adfd9d`], merged `34bfea8` via
+PR #25 — following the §4 protected-path exception. CI is green on `main` through `e1edffa` (run
+`47316052552`, Test → Build → Package → Upload; earlier PR #23 runs `36372951698` / `36373205510`;
+historical superseded failed run `36371784190` at `8e9cc6b`).
 CI build is not functional verification: §9 item 12 (Screamer on the real iPad + Windows, including
-the §5.2 M Windows descriptor-cache re-pair action) is still outstanding and is now the required next
-step once that CI-built `.ipa` is installed via SideStore.
+the §5.2 M Windows descriptor-cache re-pair action) is still outstanding and is the required next
+step once the CI-built `.ipa` is installed via SideStore.
 
 Later unstarted roadmap stages (native dictation RU/EN, feedback,
 experimental TOUCH / absolute digitizer) still each require their own preceding spec commit; no
@@ -970,11 +1072,10 @@ can pass it.)
   else changed. Do not record this as a latency result or as proof that all disconnect causes are
   fixed.
 - 12. Screamer racing gamepad (§5.2) — physical checks only, on the real iPad + Windows; the §5.2
-  implementation exists in source (`8e9cc6b` + `bfb3231` + `4fa3506`) and is now CI-built (the
-  repaired code passed Test → Build → Package → Upload in workflow_dispatch run `36372951698` at
-  `6c746a6` and in push run `36373205510` at merge commit `30ccaaa`; the unsigned `.ipa` artifact is
-  available). The historical failed run `36371784190` at `8e9cc6b` (FAILED in the app build with
-  `Set<UUID>.keys`, Test step passed) is superseded by `bfb3231`/`4fa3506`. Install the CI-built
+  implementation (`8e9cc6b` + `bfb3231` + `4fa3506`, merged `30ccaaa` via PR #23, and wheel-steering
+  update `7be857e` + tests, merged `34bfea8` via PR #25) is CI-built and green through `e1edffa`
+  (run `47316052552`, Test → Build → Package → Upload; earlier runs `36372951698` / `36373205510`;
+  historical failed run `36371784190` at `8e9cc6b` superseded). Install the CI-built
   unsigned `.ipa` via SideStore first, then run these checks — none of them is implied by CI:
   (a) after installing the new build, Windows enumerates the iPad as a device that also exposes a
   gamepad with analog axes (if it does not, remove the paired BTRemote HID device and re-pair once,
@@ -994,9 +1095,26 @@ can pass it.)
   gas, brake and all buttons release;
   (g) afterwards re-run a spot check from items 4–7 and item 11 to confirm the existing mouse,
   keyboard, DECK, Direct Input and advertising-recovery behaviour is completely unchanged.
+- 13. Rally steering wheel — Assetto Corsa Rally (§5.3) — physical checks only, on the real iPad +
+  Windows PC (install CI-built unsigned `.ipa` via SideStore first; none of these is implied by CI):
+  (a) **Windows enumeration & `joy.cpl`:** remove and re-pair BTRemote once in Windows Bluetooth
+  settings (§5.2 M / §5.3 E) so Windows reads the 16-byte Report ID 7 descriptor; verify `joy.cpl`
+  shows smooth 16-bit X axis (steering), Z axis (brake), Rz axis (gas), Slider (handbrake), and
+  Buttons 1–16;
+  (b) **Steering wheel rotation & unwrapping:** select `GAME → WHEEL`, enable iPad Rotation Lock,
+  press `RECENTER`, turn clockwise/CCW facing the screen and confirm smooth right/left steering in
+  Assetto Corsa Rally (`Options > Controls`, Wheel/DirectInput binding), including turning past
+  ±180° with `±270°` lock without sign-flip and returning to exact `0°` center with zero drift;
+  (c) **Multi-touch pedals, handbrake & paddles:** hold simultaneous Brake + Gas (trail-braking),
+  pull analog Handbrake, and tap Shift− / Shift+ paddles and Clutch / Reset / Cam / Wiper / Lights /
+  Menu buttons; confirm 1-to-1 independent analog modulation and button press/release;
+  (d) **RECENTER isolation & neutralization:** press `RECENTER` while holding gas/brake/button and
+  confirm steering snaps to `0` without releasing held controls; then exit `WHEEL` / `GAME` or
+  background the app and confirm every axis, pedal, slider, and button returns to neutral `0`;
+  (e) **Regression spot-check:** verify Screamer `RACING` mode, `CONTROL` mouse/keyboard, and BLE
+  advertising recovery (§9 item 11) stay intact.
 - Ready = all mandatory items (former MVP table 1–14) plus items 9–11 work AND lock-screen
-  acceptance passes; item 12 is now required for acceptance once the CI-built implementation is
-  installed on the iPad.
+  acceptance passes; items 12–13 cover racing/rally gamepad acceptance once installed on the iPad.
 - **Status: acceptance test NOT PASSED** — never fully run; awaiting the user's physical session.
 
 ## 10. Known regressions / limitations
@@ -1030,45 +1148,38 @@ can pass it.)
   CONTROL workspace`) [spec `97d459b`], merged `482155b` via PR #17; this replaces the separate
   TRACKPAD and DECK modes (`BTRemote/KeyboardView.swift`, `BTRemote/RemoteView.swift` at
   `3a3ddf2`). Physical verification stays pending per §9.
-- **Screamer racing gamepad (§5.2):** CONTRACT DEFINED AND IMPLEMENTED — implementation commits
-  `8e9cc6b` + fixes `bfb3231` + `4fa3506` [spec `e8a62aa`], merged `30ccaaa` via PR #23; **CI-built,
-  unsigned artifact available, not yet physically verified**. `GamepadReport`, Report ID 7, the
-  additive gamepad bytes in the report map (303 bytes total) and the RACING input source exist in
-  code, and the
-  repaired code passed the full Test → Build → Package → Upload workflow (workflow_dispatch run
-  `36372951698` on implementation HEAD `6c746a6f14a25c08063694b21796f667471a7602`; push run
-  `36373205510` on merge commit `30ccaaa3be6f902a4eb91f7954f322d508f830c6`); the unsigned
-  `BTRemote.ipa` artifact from that run is available for SideStore install. Historical, superseded:
-  run `36371784190` at `8e9cc6b` FAILED in the app build (`Set<UUID>.keys`; Test step passed) and was
-  fixed by `bfb3231`/`4fa3506`. CI is not functional verification: do not describe any gamepad or
+- **Screamer racing gamepad (§5.2):** CONTRACT DEFINED AND IMPLEMENTED — initial commits
+  `8e9cc6b` + fixes `bfb3231` + `4fa3506` [spec `e8a62aa`] (merged `30ccaaa` via PR #23) and
+  screen-normal wheel steering + recenter fix `7be857e` + tests [spec `9adfd9d`] (merged `34bfea8`
+  via PR #25); **CI-built, unsigned artifact available, not yet physically verified**. `GamepadReport`,
+  Report ID 7, the additive gamepad bytes in the report map (303 bytes total) and the RACING input
+  source exist in code and pass the full Test → Build → Package → Upload workflow on `main` through
+  `e1edffa` (run `47316052552`; earlier PR #23 runs `36372951698` / `36373205510`; historical failed
+  run `36371784190` at `8e9cc6b` superseded). The unsigned `BTRemote.ipa` artifact is available for
+  SideStore install. CI is not functional verification: do not describe any gamepad or
   Screamer behaviour as working — §9 item 12 (iPad + Windows + Screamer, including the §5.2 M
   Windows descriptor-cache re-pair action) is still outstanding.
   See §5.2 N for the CI-vs-hardware claim boundary and §5.2 M for the Windows remove/re-pair
-  fallback after the report-map change; §5.2 D is the only authorization to touch
-  `BTRemote/LowEnergy/` / `BTRemote/HIDInput.swift` / `BTRemote/HIDReports.swift` for this, and
+  fallback after the report-map change; §5.2 D is the authorization to touch
+  `BTRemote/LowEnergy/` / `BTRemote/HIDInput.swift` / `BTRemote/LowEnergy/HIDReports.swift` for this, and
   `BTRemote/Classic/` stays untouched unless proven otherwise.
 - **Native dictation RU/EN:** not implemented (🎙 placeholder).
 - **Windows helper and foreground-aware layouts (§7.2):** implemented and committed in `c8babce`,
   **not verified**.
-  The C# helper builds with `dotnet build` and its dependency-free tests pass locally
-  (`ALL TESTS PASSED`, 67 checks). The Swift side (`BTRemote/WindowsForeground.swift`,
-  `BTRemote/KeyboardView.swift`, `BTRemote/AppSettings.swift`, `BTRemote/SettingsView.swift`) has
-  never been compiled locally — there is no Xcode/swift on this machine — its build is now confirmed
-  by the macOS GitHub Actions job (runs `36372951698` / `36373205510`), but its behaviour still depends
+  The C# helper builds with `dotnet build` and its dependency-free tests pass on Windows
+  (`ALL TESTS PASSED`, 67 checks). Local Linux/Windows dev hosts lack Xcode/`swiftc`, so the Swift
+  side (`BTRemote/WindowsForeground.swift`, `BTRemote/KeyboardView.swift`,
+  `BTRemote/AppSettings.swift`, `BTRemote/SettingsView.swift`) is compiled by macOS GitHub Actions
+  (runs `36372951698` through `47316052552`), while its behaviour still depends
   on the owner's §9 item 10 hardware session. Do not describe §7.2 as passed, and do not treat the
   previously hard-coded VS Code / Chrome / Explorer
   action sets or the fixed executable map as finished work: both are now the user-editable JSON
   document (§7.2 F).
-- **Build:** no Xcode/swift on the Windows machine — "build passes" is verified up to code
-  HEAD `6c746a6f14a25c08063694b21796f667471a7602` / merge `30ccaaa3be6f902a4eb91f7954f322d508f830c6`
-  (CI runs `36372951698` / `36373205510`; earlier code HEADs: `aa4443c` / run `36203590465`,
-  `dbe36ab` / run `35652625241`,
-  `ac87c61` / run `35642707603`, `0bccedc` / run `35511332912`, `7b8679d` / run `35561610311`);
-  the §5.2 gamepad code and the §7.2 F work in
-  `BTRemote/WindowsForeground.swift` / `KeyboardView.swift` / `AppSettings.swift` /
-  `SettingsView.swift` (committed in `c8babce`) are therefore compiled by CI, but their behaviour is
-  still unverified. Any newer Swift edit is unverified without a new CI run.
-  The C# companion builds and its tests pass locally (`dotnet`, .NET 8, no NuGet).
+- **Build:** local Linux/Windows dev hosts lack Xcode/`swiftc` — Swift compilation and tests run on
+  macOS GitHub Actions, verified green through `main` = `e1edffa` (run `47316052552`, including PR #25
+  `34bfea8`, PR #23 `30ccaaa`, PR #22 `d651414`, and §7.2 `c8babce`). Any newer Swift edit is
+  unverified without a new CI run.
+  The C# companion builds and its tests pass on Windows (`dotnet`, .NET 8, no NuGet).
 - `BTRemote/Resources/company_ids.json` + `service_uuids.json` are not in git (CI downloads them);
   `.xcodeproj` is generated, not committed.
 - Imported upstream features out of scope here: iPhone remote surface, macOS Bluetooth Classic
@@ -1088,24 +1199,21 @@ panels are no longer non-goals: they are approved and spec-defined at §7.2, imp
 and CI-built (runs `36372951698` / `36373205510`); physical verification is pending.)
 Current product is exactly: IPAD → BLE HID → WINDOWS.
 
-**Tooling constraint:** only the current corporate Qwen model + built-in Qwen Code features; no
-Codex, no Claude, no external/paid models or APIs. The final reviewer (`.qwen/agents/reviewer.md`)
-explicitly pins `model: openai-responses:Qwen/Qwen3.8-Flash-Next` and must never inherit the
-generic/no-thinking default worker route; other project-local agents may use `model: inherit`
-per current QWEN/task routing. Keep only the one `reviewer.md` profile unless a future task
-truly needs more.
+**Model & agent routing:** governed by `OWNER_CANON/ROUTING.md` (single source of truth; matches
+`AGENTS.md`). Historical project-local `.qwen/` / `.pi/` harness configs remain archived in the
+tree without overriding `OWNER_CANON/ROUTING.md`.
 
 ## 12. Build and verification path
-- Local: Windows; no Xcode/swift/xcodebuild — compilation cannot be checked locally. `git`/`node`
-  are present; GitHub CLI `C:\LIFE\gh.exe` (authenticated as Kryptas531, token with contents
-  write, verified working 2026-09-21).
-- Path: Windows → `git push` (branch) → GitHub Actions workflow
-  `.github/workflows/unsigned.yml` (macos-latest; bootstrap `ci_scripts/ci_post_clone.sh`:
-  xcodegen via brew + download missing Nordic resource JSONs + `xcodegen generate`; build with
-  commands from `build.sh` — xcodebuild `-sdk iphoneos generic/platform=iOS`,
-  `CODE_SIGNING_ALLOWED=NO`; package Payload/BTRemote.app → zip → BTRemote.ipa) → artifact
-  `btr-remote-unsigned-ipa` → install on the iPad via SideStore/Sideloadly (free Apple ID
-  re-signing).
+- Local dev hosts (Linux `jarvis-v2` agent SoT and Windows desktop host): no Xcode/`swiftc`/
+  `xcodebuild`, so Swift compilation and unit tests run on macOS GitHub Actions. `git` and `gh`
+  are available locally.
+- Path: local dev host → `git push` (feature branch / PR) → GitHub Actions workflow
+  `.github/workflows/unsigned.yml` (`macos-latest`; bootstrap `ci_scripts/ci_post_clone.sh`:
+  xcodegen via brew + download missing Nordic resource JSONs + `xcodegen generate`; Swift 6
+  dependency-free unit tests via `swiftc -swift-version 6`; build with commands from `build.sh` —
+  xcodebuild `-sdk iphoneos generic/platform=iOS`, `CODE_SIGNING_ALLOWED=NO`; package
+  Payload/BTRemote.app → zip → BTRemote.ipa) → artifact `btr-remote-unsigned-ipa` → install on the
+  iPad via SideStore/Sideloadly (free Apple ID re-signing).
 - Git/build values as of 2026-09-21, BEFORE the SOT-cleanup commits (dated historical snapshot,
   verified live via git/gh at that time):
   `main` local == remote == `7b8679d` (docs-only commit on top of code HEAD `0bccedc`); latest
@@ -1114,9 +1222,11 @@ truly needs more.
   review refresh) are docs-only on branch `cleanup/source-of-truth` — no Swift changed, so no
   new CI run is required. Newest IPA containing the Win-key fix: `.qwen/tmp/ipa-p4/BTRemote.ipa`
   (from the `0bccedc` build).
-- Current verified facts (as of 2026-09-28): `main` local == `origin/main` == `30ccaaa`; newest
-  green "Build unsigned IPA" run `36373205510` (on `30ccaaa`); pre-merge evidence: run `36372951698`
-  (at `6c746a6`). Newest IPA = the `36373205510` artifact `btr-remote-unsigned-ipa`.
+- Current verified facts (on `main` = `e1edffa`, including PR #25 `34bfea8`): `main` local ==
+  `origin/main` == `e1edffa`; newest green "Build unsigned IPA" run `47316052552` (on `e1edffa`,
+  Test → Build → Package → Upload). Earlier PR #23 evidence: run `36373205510` (on `30ccaaa`),
+  pre-merge run `36372951698` (at `6c746a6`). Newest `main` IPA = the `47316052552` artifact
+  `btr-remote-unsigned-ipa`.
 - Earlier verified facts (2026-09-26, historical, superseded by the line above): `main` local ==
   `origin/main` == `c89997f`; newest green "Build unsigned IPA" run `36203590465` at head
   `aa4443c`; newest IPA = that run's artifact `btr-remote-unsigned-ipa`.

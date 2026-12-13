@@ -14,6 +14,9 @@ enum AppSettings {
     static let padModeKey = "BTRemote.padMode"
     static let gameInputModeKey = "BTRemote.gameInputMode"
     static let gyroSensitivityKey = "BTRemote.gyroSensitivity"
+    /// Rally steering wheel lock half-angle preset in degrees and curve preset (SPEC §5.3 C).
+    static let wheelLockDegreesKey = "BTRemote.wheelLockDegrees"
+    static let wheelCurveKey = "BTRemote.wheelCurve"
     /// Direct Input release chord, stored as raw values (see ReleaseChord in DirectInputController).
     static let releaseChordKeyKey = "BTRemote.releaseChordKey"
     static let releaseChordModifiersKey = "BTRemote.releaseChordModifiers"
@@ -55,6 +58,9 @@ enum AppSettings {
     /// Gyro sensitivity: HID mouse counts per radian of device rotation (SPEC §5.1 C).
     static let defaultGyroSensitivity = 180.0
     static let gyroSensitivityRange = 20.0 ... 600.0
+    /// Rally steering wheel defaults (SPEC §5.3 C): ±135° lock (270° lock-to-lock), Linear curve.
+    static let defaultWheelLockDegrees = 135
+    static let defaultWheelCurve = "linear"
 
     /// Fallback port for the Windows foreground helper WSS link (SPEC §7.2); the user normally
     /// enters the port printed by the helper. Stored/compared as a string.

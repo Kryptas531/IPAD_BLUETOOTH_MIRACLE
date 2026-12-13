@@ -17,7 +17,7 @@ no parallel roadmap/architecture/P2/layout docs.
 - Minimal diffs; reuse existing code; no rewriting working code for style; no new dependencies or
   abstractions without a concrete need.
 - Protected BLE/HOGP code requires an explicit technical reason and focused review:
-  `BTRemote/LowEnergy/`, `BTRemote/Classic/`, `BTRemote/HIDInput.swift`, `BTRemote/HIDReports.swift`.
+  `BTRemote/LowEnergy/`, `BTRemote/Classic/`, `BTRemote/HIDInput.swift`, `BTRemote/LowEnergy/HIDReports.swift`.
 - Do not continue superlatency work (PARKED, see `SPEC.md` §11) without a separate owner decision.
 - Never commit credentials, downloaded IPA/ZIPs, SideStore data, probes (`rawprobe/`), temp
   folders, or unrelated scratch.
@@ -29,6 +29,7 @@ no parallel roadmap/architecture/P2/layout docs.
 
 ## Merge authorization
 - Standard flow: verify changes in a feature branch, pass checks/review, and open a PR (never push feature work directly to `main`).
+- Repo override: this repository's strict PR-only rule overrides the generic small-edit direct-to-`main` allowance in the synced canon block below.
 - After merge, local `main` updates by fast-forward only.
 
 ## Git workflow

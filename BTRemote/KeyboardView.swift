@@ -55,6 +55,8 @@ struct KeyboardView: View {
     @AppStorage(AppSettings.touchpadSensitivityKey) private var touchpadSensitivity = AppSettings.defaultPointerSensitivity
     @AppStorage(AppSettings.gameInputModeKey) private var gameInputMode = GameInputMode.touch
     @AppStorage(AppSettings.gyroSensitivityKey) private var gyroSensitivity = AppSettings.defaultGyroSensitivity
+    @AppStorage(AppSettings.wheelLockDegreesKey) private var wheelLockDegrees = AppSettings.defaultWheelLockDegrees
+    @AppStorage(AppSettings.wheelCurveKey) private var wheelCurveRaw = AppSettings.defaultWheelCurve
     @EnvironmentObject private var directInput: DirectInputController
     @EnvironmentObject private var lowEnergy: HIDPeripheral
     #if os(iOS)
@@ -87,11 +89,28 @@ struct KeyboardView: View {
         GeometryReader { geo in
             if padMode == .control {
                 controlSurface(landscape: geo.size.width > geo.size.height)
-            } else if geo.size.width > geo.size.height {
-            if padMode == .game {
+            } else if padMode == .game {
+                // SPEC §5.3 D: GAME (especially `.wheel` and `.racing`) renders in ALL
+                // orientations so turning the iPad >60° without Rotation Lock never drops
+                // out of the steering cockpit back to TrackpadPanel mid-corner.
                 ZStack(alignment: .top) {
                     #if os(iOS)
-                        if gameInputMode == .racing {
+                        if gameInputMode == .wheel {
+                            RallyWheelView(
+                                gyro: gyro,
+                                lockPreset: WheelLockPreset(storedDegrees: wheelLockDegrees),
+                                curvePreset: WheelCurvePreset(storedRawValue: wheelCurveRaw),
+                                onCycleLock: {
+                                    let next = WheelLockPreset(storedDegrees: wheelLockDegrees).next
+                                    wheelLockDegrees = next.rawValue
+                                },
+                                onToggleCurve: {
+                                    let next = WheelCurvePreset(storedRawValue: wheelCurveRaw).toggled
+                                    wheelCurveRaw = next.rawValue
+                                }
+                            )
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else if gameInputMode == .racing {
                             // SPEC §5.2 I: the free racing surface uses raw UIKit touches.
                             // It is not the §7.1 CONTROL pad and not the relative-mouse
                             // path, and it covers the whole GAME surface behind the racing
@@ -106,15 +125,14 @@ struct KeyboardView: View {
                         } else {
                             TrackpadPanel(
                                 hid: hid, mode: padMode, metrics: lowEnergy.performanceMetrics,
-                                // SPEC §5.2 H: racing never reuses the relative-mouse path,
-                                // so touch movement is not sent in RACING; touch and hybrid
-                                // keep the §5.1 behaviour exactly.
+                                // SPEC §5.2 H / §5.3 B: racing and wheel never reuse the
+                                // relative-mouse path; touch and hybrid keep §5.1 exactly.
                                 touchMovementEnabled: gameInputMode == .touch || gameInputMode == .hybrid
                             )
                         }
                     #else
-                        // SPEC §5.2: RACING is an iPad-only nested GAME source; the macOS
-                        // build keeps the pre-§5.2 surface byte-for-byte unchanged.
+                        // SPEC §5.2 / §5.3: RACING and WHEEL are iPad-only nested GAME sources;
+                        // the macOS build keeps the pre-§5.2 surface unchanged.
                         TrackpadPanel(
                             hid: hid, mode: padMode, metrics: lowEnergy.performanceMetrics,
                             touchMovementEnabled: gameInputMode != .gyro
@@ -124,48 +142,61 @@ struct KeyboardView: View {
                         VStack(spacing: 4) {
                             controlBar
                             Spacer()
-                            bottomStrip
+                            if gameInputMode != .wheel {
+                                bottomStrip
+                            }
                             #if os(iOS)
                                 if gameInputMode == .racing {
                                     // SPEC §5.2 J: brake/gas and three ability buttons.
                                     racingControls
                                 }
                             #endif
-                            HStack(spacing: 6) {
-                                Text(L10n.Settings.trackingSpeed).font(.caption2)
-                                Slider(value: $touchpadSensitivity, in: AppSettings.pointerSensitivityRange)
-                                    .frame(maxWidth: 180)
-                                Toggle(isOn: $developerMode) {
-                                    Text(L10n.Settings.developerMode).font(.caption2)
+                            if gameInputMode != .wheel {
+                                HStack(spacing: 6) {
+                                    Text(L10n.Settings.trackingSpeed).font(.caption2)
+                                    Slider(value: $touchpadSensitivity, in: AppSettings.pointerSensitivityRange)
+                                        .frame(maxWidth: 180)
+                                    Toggle(isOn: $developerMode) {
+                                        Text(L10n.Settings.developerMode).font(.caption2)
+                                    }
+                                    .fixedSize()
                                 }
-                                .fixedSize()
                             }
                             #if os(iOS)
                                 HStack(spacing: 6) {
-                                    // SPEC §5.1 I: GAME input source, gyro sensitivity, recenter.
-                                    // SPEC §5.2 G: RACING is nested inside GAME, not a fourth
-                                    // top-level mode; touch/gyro/hybrid keep their existing
-                                    // behaviour, labels and defaults unchanged.
+                                    // SPEC §5.1 I / §5.2 G / §5.3 B: GAME input source picker.
+                                    // RACING and WHEEL are nested inside GAME, never a fourth
+                                    // top-level mode; touch/gyro/hybrid keep §5.1 unchanged.
                                     Picker(L10n.Input.source, selection: $gameInputMode) {
                                         Text(L10n.Input.touch).tag(GameInputMode.touch)
                                         Text(L10n.Input.gyro).tag(GameInputMode.gyro)
                                         Text(L10n.Input.hybrid).tag(GameInputMode.hybrid)
                                         Text(L10n.Input.racing).tag(GameInputMode.racing)
+                                        Text(L10n.Input.wheel).tag(GameInputMode.wheel)
                                     }
                                     .pickerStyle(.segmented)
                                     .labelsHidden()
-                                    .frame(maxWidth: 260)
-                                    Text(L10n.Settings.gyroSensitivity).font(.caption2)
-                                    Slider(value: $gyroSensitivity, in: AppSettings.gyroSensitivityRange)
-                                        .frame(maxWidth: 180)
-                                    // SPEC §5.2 J: in RACING the re-baseline control lives in
-                                    // the always-visible racing row, so it is not duplicated here.
-                                    if gameInputMode != .racing {
+                                    .frame(maxWidth: 340)
+                                    if gameInputMode != .wheel {
+                                        Text(L10n.Settings.gyroSensitivity).font(.caption2)
+                                        Slider(value: $gyroSensitivity, in: AppSettings.gyroSensitivityRange)
+                                            .frame(maxWidth: 180)
+                                    }
+                                    // SPEC §5.2 J / §5.3 D: in RACING and WHEEL the re-baseline
+                                    // control lives directly on the play surface.
+                                    if gameInputMode != .racing && gameInputMode != .wheel {
                                         Button(L10n.Action.recenter) {
                                             Haptics.tap()
                                             gyro.recenter()
                                         }
                                         .buttonStyle(.bordered)
+                                    }
+                                    if gameInputMode == .wheel {
+                                        Button(L10n.Action.done) {
+                                            Haptics.tap()
+                                            gameChromeVisible = false
+                                        }
+                                        .buttonStyle(.borderedProminent)
                                     }
                                     if gameInputMode != .touch, !gyro.isAvailable {
                                         Text(L10n.Input.motionUnavailable)
@@ -174,7 +205,7 @@ struct KeyboardView: View {
                                     }
                                 }
                             #endif
-                            if showKeyboard {
+                            if showKeyboard && gameInputMode != .wheel {
                                 inputField
                                 keyPanel
                             }
@@ -196,9 +227,9 @@ struct KeyboardView: View {
                                 .allowsHitTesting(false)
                         }
                     } else {
-                        // SPEC §5.2 J: the GAME chrome auto-hides after 3 s, but the racing pedals, the
-                        // three ability buttons and RECENTER stay on the play surface, so the
-                        // player can always reach them while RACING is selected.
+                        // SPEC §5.2 J / §5.3 D: the GAME chrome auto-hides after 3 s; in WHEEL
+                        // center the compact `•••` button at top-center so it never collides
+                        // with the left-edge SHIFT − paddle.
                         VStack(spacing: 4) {
                             Button("•••") {
                                 gameChromeVisible = true
@@ -206,7 +237,7 @@ struct KeyboardView: View {
                             .font(.caption2)
                             .buttonStyle(.bordered)
                             .padding(4)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(maxWidth: .infinity, alignment: gameInputMode == .wheel ? .center : .leading)
                             #if os(iOS)
                                 if gameInputMode == .racing {
                                     // SPEC §5.2 J: brake/gas, three ability buttons and RECENTER.
@@ -216,7 +247,7 @@ struct KeyboardView: View {
                         }
                     }
                 }
-            } else {
+            } else if geo.size.width > geo.size.height {
                 ZStack(alignment: .bottom) {
                     VStack(spacing: 4) {
                         controlBar
@@ -234,8 +265,7 @@ struct KeyboardView: View {
                         .background(.thinMaterial.opacity(0.94))
                     }
                 }
-            }
-        } else {
+            } else {
                 VStack(spacing: 12) {
                     controlBar
                     inputField
@@ -262,6 +292,8 @@ struct KeyboardView: View {
         #if os(iOS)
             .onChange(of: gameInputMode) { _ in configureGyro() }
             .onChange(of: gyroSensitivity) { _ in applyGyroSensitivity() }
+            .onChange(of: wheelLockDegrees) { _ in applyWheelSettings() }
+            .onChange(of: wheelCurveRaw) { _ in applyWheelSettings() }
             // SPEC §5.1 G: becoming active again re-baselines the motion source.
             // SPEC §5.2 L: resigning active, backgrounding or suspension stops the motion
             // source and neutralizes every racing source, so Windows is never left with a
@@ -295,7 +327,7 @@ struct KeyboardView: View {
             .onChange(of: lowEnergy.gamepadSubscribedCentrals) { centrals in
                 if centrals.isEmpty {
                     gyro.stop()
-                } else if gameInputMode == .racing {
+                } else if gameInputMode == .racing || gameInputMode == .wheel {
                     configureGyro()
                 }
             }
@@ -506,19 +538,30 @@ struct KeyboardView: View {
             gyro.sensitivity = gyroSensitivity
         }
 
+        /// Apply rally wheel lock/curve presets live without restarting CoreMotion or
+        /// clearing the steering baseline (SPEC §5.3 C).
+        @MainActor private func applyWheelSettings() {
+            gyro.updateWheelSettings(
+                lock: WheelLockPreset(storedDegrees: wheelLockDegrees),
+                curve: WheelCurvePreset(storedRawValue: wheelCurveRaw)
+            )
+        }
+
         /// Wire the gyro source to the existing relative-mouse report path and start or stop
-        /// it according to the selected GAME input source (SPEC §5.1 B/G). SPEC §5.2 G/H:
-        /// RACING reuses the same single motion pipeline with the absolute baseline
-        /// mapping; `sensitivity` stays the §5.1 mouse setting and racing does not use it.
+        /// it according to the selected GAME input source (SPEC §5.1 B/G). SPEC §5.2 G/H &
+        /// §5.3 B/C: RACING and WHEEL reuse the same single motion pipeline at 100 Hz.
         @MainActor private func configureGyro() {
             gyro.sensitivity = gyroSensitivity
-            // SPEC §5.2 L: every exit from RACING (to touch, gyro or hybrid) must send the neutral
-            // gamepad report BEFORE the next source is configured. `start` resets the in-memory
-            // state without sending it, so without this a held brake/gas, an ability button or
-            // a deflected stick would stay latched on Windows. RACING -> touch and leaving GAME
-            // are covered by `stop()`, which neutralizes as well.
+            gyro.wheelLockPreset = WheelLockPreset(storedDegrees: wheelLockDegrees)
+            gyro.wheelCurvePreset = WheelCurvePreset(storedRawValue: wheelCurveRaw)
+            // SPEC §5.2 L / §5.3 E: every exit from RACING or WHEEL must send the neutral
+            // gamepad report BEFORE the next source is configured, so no held pedal,
+            // handbrake, button or steering deflection stays latched on Windows.
             if gyro.mode == .racing, gameInputMode != .racing {
                 gyro.neutralizeRacing()
+            }
+            if gyro.mode == .wheel, gameInputMode != .wheel {
+                gyro.neutralizeWheel()
             }
             gyro.mode = gameInputMode
             guard padMode == .game else {
