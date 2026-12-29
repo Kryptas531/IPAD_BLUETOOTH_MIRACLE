@@ -51,13 +51,23 @@ final class HIDPeripheral: NSObject, ObservableObject {
     /// last-sent payloads for reads and new subscriptions
     private var cachedReports: [UInt8: Data] = [
         ReportID.mouse.rawValue: MouseReport.zero.data,
-        ReportID.keyboard.rawValue: KeyboardReport.zero.data,
         ReportID.systemControl.rawValue: SystemControlReport.zero.data,
         ReportID.consumerControl.rawValue: ConsumerReport.zero.data,
         // SPEC §5.2 F: a host that reads the gamepad before the first send reads neutral.
         ReportID.gamepad.rawValue: GamepadReport.zero.data
     ]
 
+    private enum KeyboardPath { case report, boot }
+
+    private struct KeyboardDelivery {
+        let data: Data
+        var pending = true
+    }
+
+    // Only keyboard subscribers have state here. Report and Boot can be subscribed,
+    // backpressured or unsubscribed independently, even for the same central.
+    private var keyboardStates: [KeyboardPath: [UUID: KeyboardDelivery]] = [:]
+    private var keyboardRetryPath: KeyboardPath = .report
     private var pendingBroadcast: (Data, CBMutableCharacteristic)?
     /// SPEC §5.2 E: one latest-wins gamepad state, deliberately separate from the
     /// relative `pendingMouse*` accumulators and from `pendingBroadcast`, so a mouse
@@ -105,6 +115,8 @@ final class HIDPeripheral: NSObject, ObservableObject {
         isHIDServiceAdded = false
         isReadyToSendNotification = true
         pendingBroadcast = nil
+        keyboardStates.removeAll()
+        keyboardRetryPath = .report
         pendingGamepad = GamepadPendingState()
         // SPEC §5.2 F/L: after a radio reset the gamepad starts from neutral again, and a
         // host has to subscribe again before any racing state may be sent to it.
@@ -147,9 +159,15 @@ final class HIDPeripheral: NSObject, ObservableObject {
     }
 
     func sendKeyboard(_ report: KeyboardReport) {
-        broadcast(report.data, reportID: .keyboard)
-        // boot mode hosts read this characteristic instead
-        bootKeyboardInputChar.map { _ = updateValue(report.data, for: $0) }
+        guard state == .poweredOn else { return }
+        let delivery = KeyboardDelivery(data: report.data)
+        for path in [KeyboardPath.report, .boot] {
+            guard let hosts = keyboardStates[path]?.keys else { continue }
+            for host in hosts where !inactiveCentrals.contains(host) {
+                keyboardStates[path]?[host] = delivery
+            }
+        }
+        drainPendingKeyboard()
     }
 
     func sendConsumer(_ report: ConsumerReport) {
@@ -503,6 +521,35 @@ final class HIDPeripheral: NSObject, ObservableObject {
         return accepted
     }
 
+    private func drainPendingKeyboard() {
+        guard let pManager, state == .poweredOn, isReadyToSendNotification else { return }
+        let otherPath: KeyboardPath = keyboardRetryPath == .report ? .boot : .report
+        for path in [keyboardRetryPath, otherPath] {
+            let char = path == .report ? charsByReportID[ReportID.keyboard.rawValue] : bootKeyboardInputChar
+            guard let char, let states = keyboardStates[path] else { continue }
+            let pending = states.filter { $0.value.pending && !inactiveCentrals.contains($0.key) }
+            for (data, targets) in Dictionary(grouping: pending, by: { $0.value.data }) {
+                let recipients = targets.compactMap { centralObjects[$0.key] }
+                guard !recipients.isEmpty else { continue }
+                guard pManager.updateValue(data, for: char, onSubscribedCentrals: recipients) else {
+                    isReadyToSendNotification = false
+                    // Resume with the rejected path, even if the other path gets new input.
+                    keyboardRetryPath = path
+                    return
+                }
+                for central in recipients {
+                    keyboardStates[path]?[central.identifier]?.pending = false
+                }
+            }
+        }
+    }
+
+    private func keyboardPath(for characteristic: CBCharacteristic, report: UInt8?) -> KeyboardPath? {
+        if report == ReportID.keyboard.rawValue { return .report }
+        if characteristic.uuid == HIDProfile.bootKeyboardInputReport { return .boot }
+        return nil
+    }
+
     private func drainPendingBroadcast() {
         guard let (data, char) = pendingBroadcast, let pManager else { return }
         pendingBroadcast = nil
@@ -516,8 +563,8 @@ final class HIDPeripheral: NSObject, ObservableObject {
     }
 
     private func drainPendingGamepad() {
-        // SPEC §5.2 E: this callback drains the pending broadcast and the pending mouse
-        // reports first. If either of them was rejected again, `isReadyToSendNotification` is
+        // SPEC §5.2 E: other pending reports drain first.
+        // If any of them was rejected again, `isReadyToSendNotification` is
         // already cleared, so the gamepad must not call updateValue and must not consume its
         // one latest-wins state: the newest state stays pending for the next ready callback.
         guard let data = pendingGamepad.take(ifReady: isReadyToSendNotification) else { return }
@@ -635,6 +682,7 @@ extension HIDPeripheral: @preconcurrency CBPeripheralManagerDelegate {
         central: CBCentral,
         didSubscribeTo characteristic: CBCharacteristic
     ) {
+        guard peripheral === pManager else { return }
         _trackInteraction(from: central)
         peripheral.setDesiredConnectionLatency(.low, for: central)
         _trace("requested low connection latency for \(central.identifier)")
@@ -642,10 +690,15 @@ extension HIDPeripheral: @preconcurrency CBPeripheralManagerDelegate {
         let report = reportID(forCharacteristic: characteristic)
         subscriptions.subscribe(host, characteristic.uuid, report: report)
         subscribedCentrals[host] = subscriptions.uuids(for: host)
-        if report == ReportID.keyboard.rawValue || characteristic.uuid == HIDProfile.bootKeyboardInputReport {
-            keyboardSubscribedCentrals.insert(host)
-        }
         _trace("subscribe: \(central.identifier) -> \(characteristic.uuid)")
+        if let path = keyboardPath(for: characteristic, report: report) {
+            if keyboardStates[path]?[host] == nil {
+                keyboardStates[path, default: [:]][host] = KeyboardDelivery(data: KeyboardReport.zero.data)
+                drainPendingKeyboard()
+            }
+            keyboardSubscribedCentrals.insert(host)
+            return
+        }
         // SPEC §5.2 L: track the gamepad subscription by report ID, which is the only
         // thing that distinguishes the gamepad characteristic from keyboard/mouse.
         if report == ReportID.gamepad.rawValue {
@@ -668,8 +721,6 @@ extension HIDPeripheral: @preconcurrency CBPeripheralManagerDelegate {
             }
         } else if characteristic.uuid == HIDProfile.bootMouseInputReport, let bootMouseInputChar {
             _ = updateValue(MouseReport.zero.data, for: bootMouseInputChar)
-        } else if characteristic.uuid == HIDProfile.bootKeyboardInputReport, let bootKeyboardInputChar {
-            _ = updateValue(KeyboardReport.zero.data, for: bootKeyboardInputChar)
         } else if characteristic.uuid == HIDProfile.batteryLevel, let batteryLevelChar {
             _ = updateValue(Data([batteryLevel]), for: batteryLevelChar)
         }
@@ -680,6 +731,7 @@ extension HIDPeripheral: @preconcurrency CBPeripheralManagerDelegate {
         central: CBCentral,
         didUnsubscribeFrom characteristic: CBCharacteristic
     ) {
+        guard peripheral === pManager else { return }
         _trace("unsubscribe: \(central.identifier) <- \(characteristic.uuid)")
         let host = central.identifier
         let report = reportID(forCharacteristic: characteristic)
@@ -694,7 +746,8 @@ extension HIDPeripheral: @preconcurrency CBPeripheralManagerDelegate {
         }
         guard subscriptions.contains(host, characteristic.uuid, report: report) else { return }
         subscriptions.unsubscribe(host, characteristic.uuid, report: report)
-        if report == ReportID.keyboard.rawValue || characteristic.uuid == HIDProfile.bootKeyboardInputReport {
+        if let path = keyboardPath(for: characteristic, report: report) {
+            keyboardStates[path]?.removeValue(forKey: host)
             if !subscriptions.contains(host, HIDProfile.report, report: ReportID.keyboard.rawValue),
                !subscriptions.contains(host, HIDProfile.bootKeyboardInputReport, report: nil)
             {
@@ -714,8 +767,10 @@ extension HIDPeripheral: @preconcurrency CBPeripheralManagerDelegate {
     }
 
     func peripheralManagerIsReady(toUpdateSubscribers peripheral: CBPeripheralManager) {
+        guard peripheral === pManager else { return }
         isReadyToSendNotification = true
-        drainPendingBroadcast()
+        drainPendingKeyboard()
+        if isReadyToSendNotification { drainPendingBroadcast() }
         drainPendingMouse()
         drainPendingGamepad()
     }
@@ -748,11 +803,15 @@ extension HIDPeripheral: @preconcurrency CBPeripheralManagerDelegate {
         case HIDProfile.pnpID: return HIDProfile.pnpIDValue
         case HIDProfile.report:
             if let id = reportID(forCharacteristic: request.characteristic) {
+                if id == ReportID.keyboard.rawValue {
+                    return keyboardStates[.report]?[request.central.identifier]?.data ?? KeyboardReport.zero.data
+                }
                 return cachedReports[id] ?? Data()
             }
             return Data()
         case HIDProfile.bootMouseInputReport: return cachedReports[ReportID.mouse.rawValue]
-        case HIDProfile.bootKeyboardInputReport: return cachedReports[ReportID.keyboard.rawValue]
+        case HIDProfile.bootKeyboardInputReport:
+            return keyboardStates[.boot]?[request.central.identifier]?.data ?? KeyboardReport.zero.data
         default: return Data()
         }
     }
