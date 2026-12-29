@@ -217,6 +217,11 @@ struct RacingSourceState: Sendable {
         private var hid: HIDInput = .unavailable
         private let manager = CMMotionManager()
         private var previous: RacingQuaternion?
+        private var motionGeneration: UInt64 = 0
+        private var wf2 = WF2Input()
+        private var wf2RecoveryTask: Task<Void, Never>?
+        private(set) var isWF2Active = false
+        @Published private(set) var wf2Held = GamepadReport.zero
 
         /// Fractional mouse counts left over from the previous sample. A 10 ms
         /// sample at the default 180 counts/radian needs ~0.32 deg of rotation for
@@ -235,7 +240,7 @@ struct RacingSourceState: Sendable {
             // back to keycodes or to the relative-mouse path.
             self.hid = hid
             guard manager.isDeviceMotionAvailable else {
-                stop()
+                if !isWF2Active { stop() }
                 return
             }
             previous = nil
@@ -244,15 +249,25 @@ struct RacingSourceState: Sendable {
             // SPEC §5.2 E: a fresh racing session starts from one neutral state.
             racing = RacingSourceState()
             isRunning = true
-            manager.startDeviceMotionUpdates(using: .xArbitraryZVertical, to: .main) { [weak self] motion, _ in
-                guard let motion = motion else { return }
+            motionGeneration &+= 1
+            let generation = motionGeneration
+            manager.startDeviceMotionUpdates(using: .xArbitraryZVertical, to: .main) { [weak self] motion, error in
+                guard let motion else {
+                    if error != nil {
+                        Task { @MainActor in
+                            self?.wf2MotionFailed(generation: generation)
+                        }
+                    }
+                    return
+                }
                 let attitude = motion.attitude.quaternion
                 let sample = RacingQuaternion(
                     w: Double(attitude.w), x: Double(attitude.x),
                     y: Double(attitude.y), z: Double(attitude.z)
                 )
                 Task { @MainActor in
-                    self?.handle(sample)
+                    guard let self, self.motionGeneration == generation else { return }
+                    self.handle(sample)
                 }
             }
             isAvailable = true
@@ -263,7 +278,15 @@ struct RacingSourceState: Sendable {
             // SPEC §5.2 L: stop the motion source first, so no sample that is still in
             // flight can write a steering axis after the neutralizing report was sent.
             isRunning = false
+            motionGeneration &+= 1
             manager.stopDeviceMotionUpdates()
+            if isWF2Active {
+                isWF2Active = false
+                cancelWF2Recovery()
+                if wf2.report != .zero { hid.sendGamepad(.zero) }
+                wf2.neutralize()
+                if wf2Held != .zero { wf2Held = .zero }
+            }
             previous = nil
             carryX = 0
             carryY = 0
@@ -293,6 +316,89 @@ struct RacingSourceState: Sendable {
             racing.recenterSteering()
             guard racing.gamepad != held else { return }
             hid.sendGamepad(racing.gamepad)
+        }
+
+        // MARK: WF2 sources (SPEC §5.3)
+
+        func startWF2(_ hid: HIDInput) {
+            guard !isWF2Active else { return }
+            stop()
+            isWF2Active = true
+            start(hid)
+        }
+
+        func beginWF2Touch(_ id: UUID, in region: WF2Region) {
+            guard isWF2Active else { return }
+            let before = wf2.report
+            let deadline = wf2.begin(id, in: region, now: ProcessInfo.processInfo.systemUptime)
+            sendWF2Change(from: before)
+            guard let deadline else { return }
+            wf2RecoveryTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    let now = ProcessInfo.processInfo.systemUptime
+                    if now < deadline {
+                        try? await Task.sleep(nanoseconds: UInt64((deadline - now) * 1_000_000_000) + 1)
+                        continue
+                    }
+                    guard let self, self.isWF2Active, self.wf2.recoveryDeadline(for: id) == deadline else {
+                        return
+                    }
+                    let before = self.wf2.report
+                    self.wf2.advanceRecovery(id, now: now)
+                    self.sendWF2Change(from: before)
+                    self.wf2RecoveryTask = nil
+                    return
+                }
+            }
+        }
+
+        func moveWF2Touch(_ id: UUID, to region: WF2Region?) {
+            guard isWF2Active else { return }
+            let before = wf2.report
+            let pending = wf2.recoveryDeadline(for: id) != nil
+            wf2.move(id, to: region)
+            if pending, wf2.recoveryDeadline(for: id) == nil { cancelWF2Recovery() }
+            sendWF2Change(from: before)
+        }
+
+        func endWF2Touch(_ id: UUID) {
+            guard isWF2Active else { return }
+            let before = wf2.report
+            if wf2.recoveryDeadline(for: id) != nil { cancelWF2Recovery() }
+            wf2.end(id)
+            sendWF2Change(from: before)
+        }
+
+        func recenterWF2() {
+            guard isWF2Active else { return }
+            let before = wf2.report
+            wf2.recenter()
+            sendWF2Change(from: before)
+        }
+
+        private func cancelWF2Recovery() {
+            wf2RecoveryTask?.cancel()
+            wf2RecoveryTask = nil
+        }
+
+        private func sendWF2Change(from previous: GamepadReport) {
+            let report = wf2.report
+            guard report != previous else { return }
+            hid.sendGamepad(report)
+            var held = report
+            held.lx = 0
+            if held != wf2Held { wf2Held = held }
+        }
+
+        private func wf2MotionFailed(generation: UInt64) {
+            guard isWF2Active, motionGeneration == generation else { return }
+            motionGeneration &+= 1
+            manager.stopDeviceMotionUpdates()
+            isRunning = false
+            isAvailable = false
+            let before = wf2.report
+            wf2.clearSteering()
+            sendWF2Change(from: before)
         }
 
         // MARK: racing sources (SPEC §5.2 E/I/J/L)
@@ -359,6 +465,13 @@ struct RacingSourceState: Sendable {
         }
 
         private func handle(_ current: RacingQuaternion) {
+            if isWF2Active {
+                guard isRunning else { return }
+                let before = wf2.report
+                wf2.updateSteering(current)
+                sendWF2Change(from: before)
+                return
+            }
             guard let p = previous else {
                 previous = current
                 carryX = 0

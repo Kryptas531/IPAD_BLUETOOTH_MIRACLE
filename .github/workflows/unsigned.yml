@@ -28,7 +28,7 @@ jobs:
           xcode-select -p
           bash ci_scripts/ci_post_clone.sh
 
-      - name: Test (SPEC §5.2 dependency-free Swift checks)
+      - name: Test (SPEC §§5.2–5.3 dependency-free Swift checks)
         run: |
           set -o pipefail
           mkdir -p .build
@@ -36,6 +36,7 @@ jobs:
               BTRemote/LowEnergy/HIDReports.swift \
               BTRemote/LowEnergy/HIDProfile.swift \
               BTRemote/GyroAim.swift \
+              BTRemote/WF2Input.swift \
               BTRemoteTests/GamepadTests.swift \
               -o .build/gamepad-tests
           .build/gamepad-tests

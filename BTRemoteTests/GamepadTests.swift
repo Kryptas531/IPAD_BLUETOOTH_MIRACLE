@@ -22,6 +22,7 @@ import CoreGraphics
 //       BTRemote/LowEnergy/HIDReports.swift \
 //       BTRemote/LowEnergy/HIDProfile.swift \
 //       BTRemote/GyroAim.swift \
+//       BTRemote/WF2Input.swift \
 //       BTRemoteTests/GamepadTests.swift \
 //       -o .build/gamepad-tests && .build/gamepad-tests
 
@@ -618,6 +619,120 @@ struct GamepadTests {
             "the appended gamepad block is byte-exact (Generic Desktop Game Pad, buttons, signed axes, unsigned triggers)"
         )
         expectEqual(HIDProfile.reportMapData.count, 239 + 64, "the report map is 303 bytes in total")
+
+        // MARK: independent WF2 touch state, steering, recovery, and neutralization (§5.3)
+
+        let wfLayout = WF2Layout(size: CGSize(width: 1000, height: 600))
+        let brakePoint = CGPoint(x: wfLayout.brake.midX, y: wfLayout.brake.midY)
+        let throttlePoint = CGPoint(x: wfLayout.throttle.midX, y: wfLayout.throttle.midY)
+        let stripPoint = CGPoint(x: wfLayout.throttle.midX, y: wfLayout.handbrake.midY)
+        expectEqual(wfLayout.region(at: brakePoint), .brake, "WF2 brake target is on the left")
+        expect(wfLayout.brake.maxX < 500 && wfLayout.throttle.minX > 500, "WF2 pedals span opposite sides")
+        expectEqual(wfLayout.region(at: throttlePoint), .throttle, "WF2 throttle target is on the right")
+        expectEqual(wfLayout.region(at: stripPoint), .handbrake, "WF2 slide reaches the handbrake strip")
+        expectEqual(wfLayout.handbrake.maxY, wfLayout.throttle.minY, "WF2 strip is immediately above throttle")
+        expectEqual(wfLayout.region(at: CGPoint(x: 500, y: 100)), nil, "WF2 free space has no game binding")
+        expectEqual(wfLayout.region(at: CGPoint(x: wfLayout.recovery.midX, y: wfLayout.recovery.midY)),
+                    .recovery, "WF2 reset is a separate target")
+
+        var wf2 = WF2Input()
+        let wfBrake = UUID()
+        let wfThrottle = UUID()
+        let wfStrip = UUID()
+        _ = wf2.begin(wfBrake, in: .brake, now: 0)
+        _ = wf2.begin(wfThrottle, in: .throttle, now: 0)
+        expectEqual(wf2.report, GamepadReport(lt: 255, rt: 255), "WF2 holds both pedals in one report")
+        wf2.move(wfBrake, to: .throttle)
+        expectEqual(wf2.report, GamepadReport(lt: 255, rt: 255), "WF2 brake cannot adopt another target")
+        wf2.move(wfThrottle, to: wfLayout.region(at: stripPoint))
+        expectEqual(wf2.report, GamepadReport(buttons: .a, lt: 255, rt: 255),
+                    "WF2 slide adds handbrake without releasing either pedal")
+        wf2.move(wfThrottle, to: wfLayout.region(at: throttlePoint))
+        expectEqual(wf2.report, GamepadReport(lt: 255, rt: 255), "WF2 slide back drops only handbrake")
+        wf2.move(wfThrottle, to: .handbrake)
+        _ = wf2.begin(wfStrip, in: .handbrake, now: 0)
+        wf2.end(wfThrottle)
+        expectEqual(wf2.report, GamepadReport(buttons: .a, lt: 255),
+                    "WF2 direct handbrake survives the slide owner's release")
+        wf2.end(wfBrake)
+        wf2.move(wfStrip, to: .throttle)
+        expectEqual(wf2.report, GamepadReport(buttons: .a), "WF2 direct strip touch never asserts throttle")
+        wf2.end(wfStrip)
+        expectEqual(wf2.report, .zero, "WF2 pedal and strip cancellation clears their own state")
+
+        _ = wf2.begin(wfBrake, in: .brake, now: 0)
+        _ = wf2.begin(wfThrottle, in: .throttle, now: 0)
+        wf2.move(wfThrottle, to: .handbrake)
+        wf2.updateSteering(quaternion(0, 0, 1, degrees: 0))
+        let turnedWF2 = quaternion(0, 0, 1, degrees: -32)
+        wf2.updateSteering(turnedWF2)
+        expectEqual(wf2.report, GamepadReport(buttons: .a, lx: 127, lt: 255, rt: 255),
+                    "WF2 maps clockwise screen-normal rotation to LX without changing held fields")
+        wf2.recenter()
+        expectEqual(wf2.report, GamepadReport(buttons: .a, lt: 255, rt: 255),
+                    "WF2 RECENTER clears only LX")
+        wf2.updateSteering(turnedWF2)
+        expectEqual(wf2.report.lx, 0, "WF2 current pose is the new center")
+        wf2.updateSteering(quaternion(0, 0, 1, degrees: 0))
+        expectEqual(wf2.report.lx, -127, "WF2 turns relative to the recentered pose")
+        wf2.clearSteering()
+        expectEqual(wf2.report, GamepadReport(buttons: .a, lt: 255, rt: 255),
+                    "WF2 unavailable motion clears LX without affecting touch")
+        wf2.updateSteering(quaternion(1, 0, 0, degrees: 23))
+        wf2.updateSteering(quaternion(1, 0, 0, degrees: 50))
+        expectEqual(wf2.report.lx, 0, "WF2 discards rotation away from the screen-normal axis")
+
+        let wfReset = UUID()
+        let ignoredReset = UUID()
+        let wfDeadline = wf2.begin(wfReset, in: .recovery, now: 10)
+        expectClose(wfDeadline ?? 0, 10.7, 1e-12, "WF2 recovery deadline is 700 ms")
+        expectEqual(wf2.begin(ignoredReset, in: .recovery, now: 10), nil,
+                    "WF2 permits only one owner for recovery")
+        wf2.advanceRecovery(wfReset, now: 10.699)
+        expect(!wf2.report.buttons.contains(.b), "WF2 recovery does not fire before 700 ms")
+        wf2.advanceRecovery(wfReset, now: 10.7)
+        expectEqual(wf2.report, GamepadReport(buttons: [.a, .b], lt: 255, rt: 255),
+                    "WF2 deliberate recovery sets only B and preserves simultaneous holds")
+        expectEqual(wf2.recoveryDeadline(for: wfReset), nil, "WF2 recovery cannot fire twice within one hold")
+        wf2.end(wfReset)
+        wf2.advanceRecovery(wfReset, now: 11)
+        wf2.advanceRecovery(ignoredReset, now: 11)
+        expectEqual(wf2.report, GamepadReport(buttons: .a, lt: 255, rt: 255),
+                    "WF2 recovery release clears B and does not promote an ignored finger")
+
+        let wfEarlyRelease = UUID()
+        _ = wf2.begin(wfEarlyRelease, in: .recovery, now: 20)
+        wf2.end(wfEarlyRelease)
+        wf2.advanceRecovery(wfEarlyRelease, now: 21)
+        expect(!wf2.report.buttons.contains(.b), "WF2 early release cancels recovery")
+
+        let wfExcursion = UUID()
+        _ = wf2.begin(wfExcursion, in: .recovery, now: 22)
+        wf2.move(wfExcursion, to: nil)
+        wf2.move(wfExcursion, to: .recovery)
+        wf2.advanceRecovery(wfExcursion, now: 23)
+        expect(!wf2.report.buttons.contains(.b), "WF2 leaving RESET cancels the hold even after re-entry")
+
+        let wfPending = UUID()
+        _ = wf2.begin(wfPending, in: .recovery, now: 30)
+        wf2.updateSteering(multiply(quaternion(1, 0, 0, degrees: 23), turnedWF2))
+        expectEqual(wf2.report.lx, 127, "WF2 steering is active before neutralization")
+        wf2.neutralize()
+        expectEqual(wf2.report, .zero, "WF2 local menu or lifecycle reset clears all fields")
+        wf2.advanceRecovery(wfPending, now: 31)
+        wf2.move(wfThrottle, to: .handbrake)
+        wf2.end(wfBrake)
+        expectEqual(wf2.report, .zero, "WF2 old timers and old touches cannot replay after a reset")
+        _ = wf2.begin(UUID(), in: .throttle, now: 31)
+        expectEqual(wf2.report, GamepadReport(rt: 255), "WF2 accepts a fresh touch after neutralization")
+        let wfActiveRecovery = UUID()
+        _ = wf2.begin(wfActiveRecovery, in: .recovery, now: 31)
+        wf2.advanceRecovery(wfActiveRecovery, now: 32)
+        expect(wf2.report.buttons.contains(.b), "WF2 recovery remains asserted while held")
+        wf2.neutralize()
+        expectEqual(wf2.report, .zero, "WF2 neutralization clears an already-fired recovery")
+        wf2.updateSteering(turnedWF2)
+        expectEqual(wf2.report.lx, 0, "WF2 first sample after neutralization starts a fresh baseline")
 
         if failures.isEmpty {
             print("GamepadTests: all \(checks) checks passed")

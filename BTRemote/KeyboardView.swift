@@ -61,6 +61,9 @@ struct KeyboardView: View {
         @StateObject private var gyro = GyroAimController()
         @StateObject private var windows = WindowsForegroundClient.shared
         @Environment(\.scenePhase) private var scenePhase
+        @State private var wf2Selected = false
+        @State private var wf2MenuOpen = false
+        @State private var wf2LandscapeVisible = false
     #endif
     @State private var text = ""
     @State private var sent = ""
@@ -83,10 +86,22 @@ struct KeyboardView: View {
         }
     }
 
+    private var showsWF2: Bool {
+        #if os(iOS)
+            wf2Selected && padMode == .game
+        #else
+            false
+        #endif
+    }
+
     private var editor: some View {
         GeometryReader { geo in
             if padMode == .control {
                 controlSurface(landscape: geo.size.width > geo.size.height)
+            } else if showsWF2 {
+                #if os(iOS)
+                    wf2Surface(landscape: geo.size.width > geo.size.height)
+                #endif
             } else if geo.size.width > geo.size.height {
             if padMode == .game {
                 ZStack(alignment: .top) {
@@ -155,6 +170,11 @@ struct KeyboardView: View {
                                     .pickerStyle(.segmented)
                                     .labelsHidden()
                                     .frame(maxWidth: 260)
+                                    if UIDevice.current.userInterfaceIdiom == .pad {
+                                        Button("WF2", action: enterWF2)
+                                            .font(.caption2)
+                                            .buttonStyle(.bordered)
+                                    }
                                     Text(L10n.Settings.gyroSensitivity).font(.caption2)
                                     Slider(value: $gyroSensitivity, in: AppSettings.gyroSensitivityRange)
                                         .frame(maxWidth: 180)
@@ -279,7 +299,9 @@ struct KeyboardView: View {
             // cached into a disconnected host, and never survives locally into the next session.
             // A reconnect restarts the same single motion pipeline and re-baselines it.
             .onChange(of: lowEnergy.connectedCentrals) { centrals in
-                if centrals.isEmpty {
+                if showsWF2 {
+                    restartWF2ForLinkChange()
+                } else if centrals.isEmpty {
                     gyro.stop()
                 } else {
                     configureGyro()
@@ -293,7 +315,9 @@ struct KeyboardView: View {
             // host that has no gamepad. A host that (re)subscribes while RACING is selected
             // restarts the same single motion pipeline and re-baselines it.
             .onChange(of: lowEnergy.gamepadSubscribedCentrals) { centrals in
-                if centrals.isEmpty {
+                if showsWF2 {
+                    restartWF2ForLinkChange()
+                } else if centrals.isEmpty {
                     gyro.stop()
                 } else if gameInputMode == .racing {
                     configureGyro()
@@ -511,6 +535,20 @@ struct KeyboardView: View {
         /// RACING reuses the same single motion pipeline with the absolute baseline
         /// mapping; `sensitivity` stays the §5.1 mouse setting and racing does not use it.
         @MainActor private func configureGyro() {
+            if showsWF2 {
+                if wf2LandscapeVisible, !wf2MenuOpen, scenePhase == .active, hid.isActive,
+                   !lowEnergy.connectedCentrals.isEmpty, !lowEnergy.gamepadSubscribedCentrals.isEmpty {
+                    gyro.startWF2(hid)
+                } else if gyro.isWF2Active {
+                    gyro.stop()
+                }
+                return
+            }
+            if wf2Selected {
+                wf2Selected = false
+                wf2MenuOpen = false
+            }
+            if gyro.isWF2Active { gyro.stop() }
             gyro.sensitivity = gyroSensitivity
             // SPEC §5.2 L: every exit from RACING (to touch, gyro or hybrid) must send the neutral
             // gamepad report BEFORE the next source is configured. `start` resets the in-memory
@@ -529,6 +567,56 @@ struct KeyboardView: View {
                 gyro.stop()
             } else {
                 gyro.start(hid)
+            }
+        }
+
+        private func enterWF2() {
+            gyro.stop()
+            focused = false
+            wf2Selected = true
+        }
+
+        private func restartWF2ForLinkChange() {
+            gyro.stop()
+            configureGyro()
+        }
+
+        private func exitWF2() {
+            gyro.stop()
+            wf2Selected = false
+            wf2MenuOpen = false
+            gameChromeVisible = true
+            configureGyro()
+        }
+
+        @ViewBuilder private func wf2Surface(landscape: Bool) -> some View {
+            if landscape {
+                WF2DeckView(
+                    gyro: gyro, menuOpen: wf2MenuOpen,
+                    openMenu: {
+                        gyro.stop()
+                        wf2MenuOpen = true
+                    },
+                    resume: {
+                        wf2MenuOpen = false
+                        configureGyro()
+                    },
+                    exit: exitWF2
+                )
+                .onAppear {
+                    wf2LandscapeVisible = true
+                    configureGyro()
+                }
+                .onDisappear {
+                    wf2LandscapeVisible = false
+                    if gyro.isWF2Active { gyro.stop() }
+                }
+            } else {
+                VStack(spacing: 12) {
+                    Text("Rotate iPad to landscape to use WF2.")
+                    Button("Exit WF2", action: exitWF2).buttonStyle(.bordered)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
 
