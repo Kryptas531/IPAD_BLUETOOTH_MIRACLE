@@ -83,8 +83,9 @@ proves it is necessary (§5.2 D). No `Info.plist`/`entitlements.plist` change is
 (the motion key needed for the racing gyro is already present from §5.1 J).
 
 The coordinated §5.3 exception is restricted to subscription identity bookkeeping in
-`BTRemote/LowEnergy/HIDPeripheral.swift` and its pure ledger in `HIDReports.swift`.
-Do not change descriptors, report encoding, BLE scheduling, or transport configuration.
+`BTRemote/LowEnergy/HIDPeripheral.swift` and its pure ledger in `HIDReports.swift`, plus the
+keyboard-only backpressure and lifecycle correction below. Do not change descriptors, report
+encoding, other report queues, or transport configuration.
 
 ## 5. IMPLEMENTED and CONTRACT-DEFINED behavior
 (§5.1 code now EXISTS in current main — implemented per spec `b9caa6d` in `1284aca` with fixes
@@ -519,6 +520,13 @@ clutch and handbrake; H-Pattern places the large clutch and steering limits on t
   or replacement, HID service loss, backgrounding, leaving GAME/landscape/deck and
   opening local Menu or changing mode release both report paths, clear detents/timers,
   and require fresh touches. No local routing state is carried across these boundaries.
+- **Keyboard backpressure.** Report ID 2 and Boot Keyboard Input retain one latest state per
+  subscribed recipient independently of each other and of unrelated notifications. If a send is
+  rejected, retry the latest pending state on readiness, including after repeated rejections; an
+  accepted send must not be replayed. Unsubscription drops only that recipient's pending keyboard
+  state for the affected path; a new subscription starts neutral, without replacing another
+  recipient's pending state. Peripheral reset drops both paths' pending data and resets the
+  keyboard read cache to neutral.
 - **Telemetry.** Speed, RPM and actual gear are never inferred from input. This build
   has no WF2 telemetry feed, so these show dashes, the shift LEDs stay dark, and the
   tachometer's red-zone artwork is static. There is no Demo state with invented values.
