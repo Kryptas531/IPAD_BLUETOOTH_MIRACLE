@@ -473,6 +473,39 @@ neither `7be857e` nor those tests has been compiled or run on this Windows host 
   are to be compiled and run by CI, and they prove the mapping only — not what Windows or Steam does
   with the reported axes.
 
+### 5.3 GAME → WF2 — approved opt-in native deck; physical acceptance pending
+
+Owner-approved, explicitly separate from Screamer **RACING**. This section authorizes one
+native landscape iPad GAME surface, **WF2**, outside §5.2 K's RACING scope; it does not
+relax K for RACING or alter any part of the §5.2 contract. Keep Home, existing modes,
+defaults and persisted settings unchanged. Offer WF2 in the GAME chrome as an explicit
+session-only choice, with a way back to the previously selected GAME input. No automatic
+selection, remapping, new settings, layout JSON, dependency or transport.
+
+- **Layout and ownership.** Broad left brake and right throttle, with a separate handbrake
+  strip immediately above throttle. Each pedal owns its initiating touch until end/cancel
+  and uses existing 0/full trigger values. Both pedals can be held together. A touch that
+  began on throttle adds handbrake while in the strip without dropping throttle; returning
+  to the pedal removes only that contribution. A touch beginning in the strip holds
+  handbrake alone. Concurrent handbrake contributions release independently.
+- **Steering.** Reuse §5.2 H's signed screen-normal steering pipeline, with clockwise
+  positive. RECENTER captures the latest pose and immediately clears only LX; it must
+  preserve pedals and handbrake. With no motion, there is no steering or keyboard fallback.
+- **Local MENU and lifecycle.** MENU neutralizes the full report and cancels all current
+  touches and pending recovery; only fresh touches can act after dismissal. MENU is local,
+  not a Windows button. Leaving WF2/GAME/landscape, disconnection or unsubscription, HID
+  service loss, or loss of app activity likewise clears WF2 input and pending timers,
+  without replay of held input upon resumption.
+- **Recovery.** RESET is independent of MENU and RECENTER. It requires an uninterrupted
+  hold of at least 700 ms, fires once per hold and clears on release/cancel. Leaving the
+  target before the threshold permanently cancels that hold, even after re-entry.
+- **Provisional host mapping.** Reuse existing Report ID 7 only: LT brake, RT throttle,
+  LX steering, A handbrake and B recovery; unused fields stay neutral. No changes to HID,
+  descriptor, BLE or Windows companion. Windows enumeration, sign, ergonomics and in-game
+  bindings/concurrent effects must be verified on the physical iPad/Windows/WF2 setup.
+  If the existing report cannot support the required bindings, bring the gap to the owner;
+  do not silently repurpose Screamer or expand the transport.
+
 ## 6. MEASURED facts
 (From the one good physical run, iPad Air 11" M2 2024 + Windows, 2026-09-20 — do not extend these.)
 - iPad ordinary touch events ≈40–60 Hz; raw/coalesced samples up to ≈120 Hz. Touch-event rate is
