@@ -473,38 +473,56 @@ neither `7be857e` nor those tests has been compiled or run on this Windows host 
   are to be compiled and run by CI, and they prove the mapping only — not what Windows or Steam does
   with the reported axes.
 
-### 5.3 GAME → WF2 — approved opt-in native deck; physical acceptance pending
+### 5.3 GAME → WF2 — approved native landscape Derby Deck
 
-Owner-approved, explicitly separate from Screamer **RACING**. This section authorizes one
-native landscape iPad GAME surface, **WF2**, outside §5.2 K's RACING scope; it does not
-relax K for RACING or alter any part of the §5.2 contract. Keep Home, existing modes,
-defaults and persisted settings unchanged. Offer WF2 in the GAME chrome as an explicit
-session-only choice, with a way back to the previously selected GAME input. No automatic
-selection, remapping, new settings, layout JSON, dependency or transport.
+Owner-approved Paddles and H-Pattern designs, separate from §5.2 Screamer RACING. Keep Home,
+existing modes, defaults and persisted settings unchanged. WF2 is a session-only choice in GAME;
+Exit restores the prior GAME source. The full landscape iPad deck has a dark three-column layout:
+left brake, right throttle/handbrake, live steering wheel and LX bar at center, center-top
+dashboard, and top mode switch / input link / Menu. Paddles places large −/+ targets above
+clutch and handbrake; H-Pattern places the large clutch and steering limits on the left, and
+1–6/N/R shift gate on the right. Recenter and hold-to-reset are separate below the wheel.
 
-- **Layout and ownership.** Broad left brake and right throttle, with a separate handbrake
-  strip immediately above throttle. Each pedal owns its initiating touch until end/cancel
-  and uses existing 0/full trigger values. Both pedals can be held together. A touch that
-  began on throttle adds handbrake while in the strip without dropping throttle; returning
-  to the pedal removes only that contribution. A touch beginning in the strip holds
-  handbrake alone. Concurrent handbrake contributions release independently.
-- **Steering.** Reuse §5.2 H's signed screen-normal steering pipeline, with clockwise
-  positive. RECENTER captures the latest pose and immediately clears only LX; it must
-  preserve pedals and handbrake. With no motion, there is no steering or keyboard fallback.
-- **Local MENU and lifecycle.** MENU neutralizes the full report and cancels all current
-  touches and pending recovery; only fresh touches can act after dismissal. MENU is local,
-  not a Windows button. Leaving WF2/GAME/landscape, disconnection or unsubscription, HID
-  service loss, or loss of app activity likewise clears WF2 input and pending timers,
-  without replay of held input upon resumption.
-- **Recovery.** RESET is independent of MENU and RECENTER. It requires an uninterrupted
-  hold of at least 700 ms, fires once per hold and clears on release/cancel. Leaving the
-  target before the threshold permanently cancels that hold, even after re-entry.
-- **Provisional host mapping.** Reuse existing Report ID 7 only: LT brake, RT throttle,
-  LX steering, A handbrake and B recovery; unused fields stay neutral. No changes to HID,
-  descriptor, BLE or Windows companion. Windows enumeration, sign, ergonomics and in-game
-  bindings/concurrent effects must be verified on the physical iPad/Windows/WF2 setup.
-  If the existing report cannot support the required bindings, bring the gap to the owner;
-  do not silently repurpose Screamer or expand the transport.
+- **Pedals and ownership.** The vertical scale on each pedal maps absolute finger position
+  linearly from bottom (0%) to top (100%), independently and simultaneously; the finger belongs
+  to its originating target until end/cancel. Outside its scale, clamp to the nearest end.
+  Handbrake is an independent hold target; sliding from throttle into that strip is still
+  throttle only. Clutch is a separate hold. Reset is independent; hold continuously for 700 ms
+  or more, fire once, and clear on release/cancel. Leaving Reset cancels the entire hold.
+- **Steering.** Physical clockwise screen-normal rotation is positive. Select ±90/120/150/180°
+  (default ±120°); these stops map to full −127/+127 LX on a linear curve. Unwrap around
+  ±180° so the wheel doesn't flip at the seam. Recenter uses the latest pose and clears
+  only steering. With no motion sample, steering is centered and unavailable.
+- **Report paths and provisional bindings.** Default **Analog** uses existing gamepad Report
+  ID 7: X/LX steer, Z/LT brake, Rz/RT throttle, buttons 1/2/3 handbrake/reset/clutch.
+  The descriptor has only three buttons; paddles and gear positions use existing keyboard
+  reports. −/+ send Q/E while held; the H gate detents hold exactly one of 1–6 or V (reverse)
+  until changed. N releases the detent; it also sends N while touched for games that expose
+  a direct Neutral binding. H gate highlight is a local selection, not a real gear reading.
+  An explicit **Keyboard (digital)** fallback is available from Menu for hosts without a
+  gamepad subscription or games that don't use it. It sends A/D at or beyond 12% LX,
+  S/W at or above 25% of each pedal, Space/C/R for handbrake/clutch/reset, plus the same
+  shift keys; on-screen levels still show input position. The existing keyboard report
+  has six-key rollover; shift keys and drive controls take precedence over clutch/reset
+  if more than six keys are requested. Neither mode is a verified factory game mapping.
+  Never auto-switch, emulate XInput, or alter the HID descriptor/BLE/companion in this scope.
+- **Connection and release.** Show whether the HID service is available, a host is active,
+  and gamepad input is subscribed; never claim the game acknowledged input. Analog sends
+  only with an active gamepad recipient. Keyboard sends only with an active host; that
+  status is not proof it has subscribed to keyboard reports. Unsubscription/link loss
+  or replacement, HID service loss, backgrounding, leaving GAME/landscape/deck and
+  opening local Menu or changing mode release both report paths, clear detents/timers,
+  and require fresh touches. No local routing state is carried across these boundaries.
+- **Telemetry.** Speed, RPM and actual gear are never inferred from input. This build
+  has no WF2 telemetry feed, so these show dashes, the shift LEDs stay dark, and the
+  tachometer's red-zone artwork is static. There is no Demo state with invented values.
+- **Acceptance.** On iPad and Windows: compare both rendered layouts against the approved
+  Paddles/H-Pattern PNGs; verify sign, full lock at every limit, simultaneous mixed inputs,
+  detent and independent releases, and Reset timing/lifecycle. First prove Windows input
+  in a controller tester and keyboard input capture, then bind and verify in WF2.
+  A subscribed gamepad is not necessarily usable by WF2 or a cloud/remote-play client;
+  failure of host enumeration, mixed input or direct gear bindings is a physical blocker
+  to report, not grounds for a silent transport rewrite.
 
 ## 6. MEASURED facts
 (From the one good physical run, iPad Air 11" M2 2024 + Windows, 2026-09-20 — do not extend these.)
