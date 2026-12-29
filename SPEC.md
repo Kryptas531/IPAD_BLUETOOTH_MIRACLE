@@ -82,6 +82,10 @@ struct or behaviour may change there, and `BTRemote/Classic/` stays untouched un
 proves it is necessary (§5.2 D). No `Info.plist`/`entitlements.plist` change is expected for §5.2
 (the motion key needed for the racing gyro is already present from §5.1 J).
 
+The coordinated §5.3 exception is restricted to subscription identity bookkeeping in
+`BTRemote/LowEnergy/HIDPeripheral.swift` and its pure ledger in `HIDReports.swift`.
+Do not change descriptors, report encoding, BLE scheduling, or transport configuration.
+
 ## 5. IMPLEMENTED and CONTRACT-DEFINED behavior
 (§5.1 code now EXISTS in current main — implemented per spec `b9caa6d` in `1284aca` with fixes
 `28867db`/`aa4443c`; CI green run `36203590465`; merged `c89997f` via PR #10. The only
@@ -508,8 +512,10 @@ clutch and handbrake; H-Pattern places the large clutch and steering limits on t
   Never auto-switch, emulate XInput, or alter the HID descriptor/BLE/companion in this scope.
 - **Connection and release.** Show whether the HID service is available, a host is active,
   and gamepad input is subscribed; never claim the game acknowledged input. Analog sends
-  only with an active gamepad recipient. Keyboard sends only with an active host; that
-  status is not proof it has subscribed to keyboard reports. Unsubscription/link loss
+  only with an active gamepad recipient. Keyboard sends only with an active keyboard recipient (Report ID 2 or boot keyboard
+  input); Analog shift keys require a host subscribed to both paths. Track Report ID as
+  well as characteristic UUID so unsubscribing one 0x2A4D report cannot discard a central
+  that still has another subscription. A subscription is not proof of receipt or binding. Unsubscription/link loss
   or replacement, HID service loss, backgrounding, leaving GAME/landscape/deck and
   opening local Menu or changing mode release both report paths, clear detents/timers,
   and require fresh touches. No local routing state is carried across these boundaries.
