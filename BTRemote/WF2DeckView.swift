@@ -2,100 +2,602 @@
     import SwiftUI
     import UIKit
 
+    private enum WF2Color {
+        static let background = Color(red: 0.070, green: 0.088, blue: 0.076)
+        static let plate = Color(red: 0.139, green: 0.158, blue: 0.132)
+        static let inset = Color(red: 0.113, green: 0.139, blue: 0.110)
+        static let edge = Color(red: 0.31, green: 0.35, blue: 0.30)
+        static let text = Color(red: 0.95, green: 0.96, blue: 0.90)
+        static let muted = Color(red: 0.69, green: 0.74, blue: 0.68)
+        static let ice = Color(red: 0.72, green: 0.90, blue: 0.93)
+        static let amber = Color(red: 1, green: 0.70, blue: 0.21)
+        static let red = Color(red: 1, green: 0.30, blue: 0.23)
+        static let green = Color(red: 0.59, green: 0.85, blue: 0.68)
+        static let coldPlate = Color(red: 0.12, green: 0.20, blue: 0.19)
+        static let warmPlate = Color(red: 0.21, green: 0.16, blue: 0.10)
+    }
+
+    private extension View {
+        func wf2Placed(_ rect: CGRect) -> some View {
+            frame(width: rect.width, height: rect.height).position(x: rect.midX, y: rect.midY)
+        }
+    }
+
     struct WF2DeckView: View {
         @ObservedObject var gyro: GyroAimController
+        let shifter: WF2Shifter
+        let route: WF2Route
+        let link: WF2Link
         let menuOpen: Bool
+        let selectShifter: (WF2Shifter) -> Void
+        let selectRoute: (WF2Route) -> Void
         let openMenu: () -> Void
         let resume: () -> Void
         let exit: () -> Void
 
+        private var state: GyroAimController.WF2Display { gyro.wf2Display }
+
         var body: some View {
             GeometryReader { geo in
-                let layout = WF2Layout(size: geo.size)
-                ZStack(alignment: .top) {
-                    RoundedRectangle(cornerRadius: 16).fill(Color(red: 0.06, green: 0.08, blue: 0.10))
+                let l = WF2Layout(size: geo.size, shifter: shifter)
+                ZStack(alignment: .topLeading) {
+                    WF2Color.background.ignoresSafeArea()
+                    deckArt(l)
                         .allowsHitTesting(false)
-                    ZStack(alignment: .topLeading) {
-                        target("BRAKE", hint: "LT", color: .red, held: gyro.wf2Held.lt != 0, in: layout.brake)
-                        target("THROTTLE", hint: "RT", color: .mint, held: gyro.wf2Held.rt != 0, in: layout.throttle)
-                        target("HANDBRAKE", hint: "SLIDE UP FROM THROTTLE", color: .orange,
-                               held: gyro.wf2Held.buttons.contains(.a), in: layout.handbrake)
-                        target("RESET", hint: "HOLD 0.7 s", color: .orange,
-                               held: gyro.wf2Held.buttons.contains(.b), in: layout.recovery)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .allowsHitTesting(false)
-                    WF2TouchSurface(gyro: gyro)
+                    WF2TouchSurface(gyro: gyro, layout: l)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .allowsHitTesting(!menuOpen)
-                    HStack {
-                        Button("MENU", action: openMenu)
-                        Spacer()
-                        VStack(spacing: 3) {
-                            Text("WF2").font(.headline.monospaced())
-                            if !gyro.isAvailable {
-                                Text("Steering unavailable").font(.caption2).foregroundStyle(.orange)
-                            }
-                        }
-                        Spacer()
-                        Button("RECENTER") { gyro.recenterWF2() }
-                    }
-                    .buttonStyle(.bordered)
-                    .padding(12)
-                    if menuOpen {
-                        VStack(spacing: 12) {
-                            Text("WF2 MENU").font(.headline.monospaced())
-                            Text("Controls released").font(.caption)
-                            HStack {
-                                Button("Resume", action: resume)
-                                Button("Exit WF2", action: exit)
-                            }
-                            .buttonStyle(.bordered)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
-                    }
+                    header(l)
+                        .allowsHitTesting(!menuOpen)
+                    adjustableControls(l)
+                        .allowsHitTesting(!menuOpen)
+                    if menuOpen { menu(l) }
                 }
-                .foregroundStyle(.white)
-                .environment(\.colorScheme, .dark)
+            }
+            .foregroundStyle(WF2Color.text)
+            .environment(\.colorScheme, .dark)
+        }
+
+        private var linkLabel: (String, Color) {
+            if !link.service { return ("HID OFFLINE", WF2Color.amber) }
+            if link.hosts.isEmpty { return ("NO HOST", WF2Color.amber) }
+            if route == .keyboard {
+                return link.canDrive(route) ? ("KEYBOARD SUB", WF2Color.green) : ("NO KEYBOARD", WF2Color.amber)
+            }
+            if !link.canDrive(route) { return ("NO GAMEPAD", WF2Color.amber) }
+            if !link.canSendKeys(route) { return ("GAMEPAD ONLY", WF2Color.amber) }
+            return ("GAMEPAD SUB", WF2Color.green)
+        }
+
+        @ViewBuilder private func header(_ l: WF2Layout) -> some View {
+            HStack(spacing: 9 * l.scale) {
+                stripes(WF2Color.amber, scale: l.scale)
+                (Text("DERBY ").foregroundColor(WF2Color.text) + Text("DECK").foregroundColor(WF2Color.amber))
+                    .font(.system(size: 25 * l.scale, weight: .black).italic())
+                Text("/  WF2")
+                    .font(.system(size: 13 * l.scale, weight: .medium)).foregroundStyle(WF2Color.muted)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .wf2Placed(l.rect(27, 12, 290, 46))
+
+            HStack(spacing: 4 * l.scale) {
+                ForEach(WF2Shifter.allCases, id: \.self) { mode in
+                    Button { selectShifter(mode) } label: {
+                        Text(mode.rawValue).font(.system(size: 15 * l.scale, weight: .semibold))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .foregroundStyle(shifter == mode ? WF2Color.background : WF2Color.muted)
+                            .background(shifter == mode ? WF2Color.amber : .clear, in: RoundedRectangle(cornerRadius: 5))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(shifter == mode ? .isSelected : [])
+                }
+            }
+            .padding(4 * l.scale)
+            .background { plate(WF2Color.inset, scale: l.scale, corner: 8) }
+            .wf2Placed(l.rect(442, 11, 316, 48))
+
+            let (label, color) = linkLabel
+            Text(label)
+                .font(.system(size: 13 * l.scale, weight: .bold))
+                .lineLimit(1).minimumScaleFactor(0.6)
+                .foregroundStyle(color)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background { plate(color.opacity(0.12), edge: color.opacity(0.5), scale: l.scale, corner: 4) }
+                .accessibilityLabel("Input link: \(label)")
+                .wf2Placed(l.rect(918, 18, 136, 35))
+
+            Button(action: openMenu) {
+                HStack(spacing: 8 * l.scale) {
+                    Image(systemName: "line.3.horizontal").foregroundStyle(WF2Color.amber)
+                    Text("Menu")
+                }
+                .font(.system(size: 16 * l.scale, weight: .semibold))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background { plate(WF2Color.plate, scale: l.scale, corner: 4) }
+            }
+            .buttonStyle(.plain)
+            .wf2Placed(l.rect(1070, 12, 110, 46))
+
+            Rectangle().fill(WF2Color.edge).wf2Placed(l.rect(20, 69, 1160, 1))
+                .allowsHitTesting(false)
+        }
+
+        @ViewBuilder private func deckArt(_ l: WF2Layout) -> some View {
+            dashboard(l).wf2Placed(l.rect(386, 84, 428, 193))
+            wheel(l)
+            pedal(brake: true, l).wf2Placed(l.brake)
+            pedal(brake: false, l).wf2Placed(l.throttle)
+            holdPlate("Handbrake", tint: WF2Color.amber, fill: WF2Color.warmPlate,
+                      held: state.held.buttons.contains(.a), l).wf2Placed(l.handbrake)
+            if shifter == .paddles {
+                paddle(up: false, l).wf2Placed(l.leftTop)
+                paddle(up: true, l).wf2Placed(l.rightTop)
+                holdPlate("Clutch", tint: WF2Color.ice, fill: WF2Color.coldPlate,
+                          held: state.held.buttons.contains(.x), l).wf2Placed(l.leftStrip)
+            } else {
+                ZStack(alignment: .topLeading) {
+                    plate(state.held.buttons.contains(.x) ? WF2Color.coldPlate : WF2Color.plate, scale: l.scale)
+                    VStack(spacing: 9 * l.scale) {
+                        Text("Clutch").font(.system(size: 49 * l.scale, weight: .bold))
+                        Text("HOLD TO DISENGAGE")
+                            .font(.system(size: 14 * l.scale, weight: .medium)).foregroundStyle(WF2Color.ice)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    Text("01 / CLUTCH")
+                        .font(.system(size: 13 * l.scale, weight: .medium)).foregroundStyle(WF2Color.ice)
+                        .padding(21 * l.scale)
+                }
+                .wf2Placed(l.leftTop)
+                hGate(l)
+            }
+            let held = state.held.buttons.contains(.b)
+            controlPlate("RESET", hint: "HOLD 0.7 s", tint: WF2Color.amber,
+                         fill: held ? WF2Color.warmPlate : WF2Color.plate, l).wf2Placed(l.recovery)
+        }
+
+        private func plate(_ fill: Color, edge: Color = WF2Color.edge, scale: CGFloat, corner: CGFloat = 12) -> some View {
+            RoundedRectangle(cornerRadius: corner * scale).fill(fill)
+                .overlay { RoundedRectangle(cornerRadius: corner * scale).strokeBorder(edge, lineWidth: max(1, scale)) }
+        }
+
+        private func stripes(_ tint: Color, scale: CGFloat) -> some View {
+            HStack(spacing: 4 * scale) {
+                ForEach(0..<3) { _ in
+                    Rectangle().fill(tint).frame(width: 6 * scale, height: 28 * scale).rotationEffect(.degrees(21))
+                }
             }
         }
 
-        private func target(
-            _ title: String, hint: String, color: Color, held: Bool, in rect: CGRect
-        ) -> some View {
-            VStack(spacing: 4) {
-                Text(title).font(.headline.monospaced()).lineLimit(1).minimumScaleFactor(0.6)
-                Text(hint).font(.caption2.monospaced()).lineLimit(1).minimumScaleFactor(0.6)
-                    .foregroundStyle(.secondary)
+        private func hatch(_ tint: Color) -> some View {
+            Canvas { context, size in
+                var path = Path()
+                for x in stride(from: -size.height, through: size.width, by: 18) {
+                    path.move(to: CGPoint(x: x, y: size.height))
+                    path.addLine(to: CGPoint(x: x + size.height, y: 0))
+                }
+                context.stroke(path, with: .color(tint.opacity(0.19)), lineWidth: 1.3)
+            }
+            .clipped()
+        }
+
+        private func controlPlate(_ label: String, hint: String, tint: Color,
+                                  fill: Color = WF2Color.plate, _ l: WF2Layout) -> some View {
+            VStack(spacing: 4 * l.scale) {
+                Text(label).font(.system(size: 18 * l.scale, weight: .bold))
+                Text(hint).font(.system(size: 13 * l.scale, weight: .medium)).foregroundStyle(tint)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(color.opacity(held ? 0.44 : 0.15), in: RoundedRectangle(cornerRadius: 12))
-            .overlay {
-                RoundedRectangle(cornerRadius: 12).strokeBorder(color.opacity(0.54))
+            .background { plate(fill, scale: l.scale, corner: 6) }
+        }
+
+        private func paddle(up: Bool, _ l: WF2Layout) -> some View {
+            ZStack(alignment: .topLeading) {
+                plate(WF2Color.plate, scale: l.scale)
+                hatch(WF2Color.muted)
+                    .frame(width: 88 * l.scaleX)
+                    .padding(.vertical, 15 * l.scaleY).padding(.trailing, 13 * l.scaleX)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                Text(up ? "02 / SHIFT UP" : "01 / SHIFT DOWN")
+                    .font(.system(size: 13 * l.scale, weight: .medium)).foregroundStyle(WF2Color.muted)
+                    .padding(21 * l.scale)
+                ZStack {
+                    RoundedRectangle(cornerRadius: 3 * l.scale).frame(width: 101 * l.scale, height: 14 * l.scale)
+                    if up {
+                        RoundedRectangle(cornerRadius: 3 * l.scale).frame(width: 14 * l.scale, height: 101 * l.scale)
+                    }
+                }
+                .foregroundStyle(state.paddles.contains(up ? .e : .q) ? WF2Color.amber : WF2Color.text)
+                .frame(maxWidth: .infinity, maxHeight: .infinity).offset(y: 10 * l.scale)
+                stripes(WF2Color.amber, scale: 0.58 * l.scale)
+                    .frame(maxHeight: .infinity, alignment: .bottomLeading)
+                    .padding(.leading, 22 * l.scale).padding(.bottom, 26 * l.scale)
             }
-            .padding(2)
-            .frame(width: rect.width, height: rect.height)
-            .position(x: rect.midX, y: rect.midY)
+        }
+
+        private func holdPlate(_ label: String, tint: Color, fill: Color, held: Bool, _ l: WF2Layout) -> some View {
+            ZStack {
+                plate(fill, edge: tint.opacity(held ? 1 : 0.45), scale: l.scale, corner: 10)
+                HStack {
+                    VStack(alignment: .leading, spacing: 10 * l.scale) {
+                        Text("HOLD").font(.system(size: 13 * l.scale, weight: .medium)).foregroundStyle(tint)
+                        Text(label).font(.system(size: 34 * l.scale, weight: .bold))
+                            .foregroundStyle(held ? tint : WF2Color.text)
+                    }
+                    Spacer()
+                    stripes(tint, scale: 1.3 * l.scale)
+                }
+                .padding(.horizontal, 22 * l.scale)
+            }
+        }
+
+        private func pedal(brake: Bool, _ l: WF2Layout) -> some View {
+            let color = brake ? WF2Color.ice : WF2Color.amber
+            let amount = Double(brake ? state.held.lt : state.held.rt) / 255
+            return ZStack(alignment: .topLeading) {
+                plate(brake ? WF2Color.coldPlate : WF2Color.warmPlate,
+                      edge: color.opacity(0.47), scale: l.scale)
+                hatch(color)
+                    .frame(width: 147 * l.scaleX, height: 83 * l.scaleY).offset(x: 182 * l.scaleX, y: 17 * l.scaleY)
+                Text(brake ? "LT" : "RT")
+                    .font(.system(size: 13 * l.scale, weight: .bold)).foregroundStyle(WF2Color.background)
+                    .frame(width: 43 * l.scaleX, height: 27 * l.scaleY)
+                    .background(color, in: RoundedRectangle(cornerRadius: 4 * l.scale))
+                    .offset(x: 22 * l.scaleX, y: 22 * l.scaleY)
+                Text(brake ? "Brake" : "Throttle").font(.system(size: 42 * l.scale, weight: .bold))
+                    .offset(x: 22 * l.scaleX, y: 57 * l.scaleY)
+                Text("\(Int((amount * 100).rounded()))%")
+                    .font(.system(size: 33 * l.scale, weight: .black).monospacedDigit().italic())
+                    .foregroundStyle(color)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.trailing, 26 * l.scaleX).offset(y: 17 * l.scaleY)
+                pedalScale(color, amount: amount, l)
+                    .frame(width: 306 * l.scaleX, height: 262 * l.scaleY)
+                    .offset(x: 22 * l.scaleX, y: 117 * l.scaleY)
+            }
+        }
+
+        private func pedalScale(_ color: Color, amount: Double, _ l: WF2Layout) -> some View {
+            Canvas { context, _ in
+                let x = l.scaleX, y = l.scaleY
+                let bottom = 242 * y
+                let top = 21 * y
+                let level = bottom - (bottom - top) * CGFloat(amount)
+                let fill = CGRect(x: 62 * x, y: level, width: 222 * x, height: bottom - level)
+                context.fill(Path(fill), with: .color(color.opacity(0.34)))
+                for i in 0...20 {
+                    let atY = top + CGFloat(i) * (bottom - top) / 20
+                    let major = i.isMultiple(of: 5)
+                    var tick = Path()
+                    tick.move(to: CGPoint(x: 62 * x, y: atY))
+                    tick.addLine(to: CGPoint(x: (major ? 96 : 83) * x, y: atY))
+                    context.stroke(tick, with: .color(WF2Color.muted), lineWidth: max(0.7, l.scale))
+                    if major {
+                        context.draw(Text("\(100 - i * 5)").font(.system(size: 13 * l.scale))
+                            .foregroundColor(WF2Color.muted), at: CGPoint(x: 47 * x, y: atY), anchor: .trailing)
+                    }
+                }
+                for i in 0..<3 {
+                    let cap = (122 + CGFloat(i) * 17) * y
+                    var arrow = Path()
+                    arrow.move(to: CGPoint(x: 159 * x, y: cap + 15 * y))
+                    arrow.addLine(to: CGPoint(x: 180 * x, y: cap))
+                    arrow.addLine(to: CGPoint(x: 201 * x, y: cap + 15 * y))
+                    context.stroke(arrow, with: .color(color), lineWidth: 3.4 * l.scale)
+                }
+                let handle = CGRect(x: 58 * x, y: level - 6 * y, width: 231 * x, height: 12 * y)
+                context.fill(Path(roundedRect: handle, cornerRadius: 5 * l.scale), with: .color(color))
+                for i in -1...1 {
+                    let grip = CGRect(x: (172 + CGFloat(i) * 8) * x, y: level - 3 * y, width: 2 * x, height: 6 * y)
+                    context.fill(Path(grip), with: .color(WF2Color.background))
+                }
+            }
+            .background(WF2Color.background, in: RoundedRectangle(cornerRadius: 8 * l.scale))
+        }
+
+        private func dashboard(_ l: WF2Layout) -> some View {
+            ZStack(alignment: .topLeading) {
+                plate(WF2Color.inset, scale: l.scale)
+                Canvas { context, _ in
+                    let x = l.scaleX, y = l.scaleY
+                    for i in 0..<14 {
+                        let tint = i < 6 ? WF2Color.green : i < 10 ? WF2Color.amber : WF2Color.red
+                        let r = CGRect(x: (20 + CGFloat(i) * 28) * x, y: 14 * y, width: 24 * x, height: 9 * y)
+                        context.fill(Path(roundedRect: r, cornerRadius: 3 * l.scale), with: .color(tint.opacity(0.23)))
+                    }
+                    for i in 0...40 {
+                        let atX = (22 + CGFloat(i) * 9.6) * x
+                        let start = (i.isMultiple(of: 5) ? 48.0 : 53.0) * y
+                        let tint = i >= 35 ? WF2Color.red : i >= 29 ? WF2Color.amber : WF2Color.muted
+                        var tick = Path()
+                        tick.move(to: CGPoint(x: atX + 4 * x, y: start))
+                        tick.addLine(to: CGPoint(x: atX, y: 73 * y))
+                        context.stroke(tick, with: .color(tint.opacity(0.45)), lineWidth: 5.5 * l.scale)
+                    }
+                    for i in 0...8 {
+                        context.draw(Text("\(i)").font(.system(size: 13 * l.scale))
+                            .foregroundColor(i >= 7 ? WF2Color.red : WF2Color.muted),
+                                     at: CGPoint(x: (23 + CGFloat(i) * 48.4) * x, y: 38 * y))
+                    }
+                }
+                ZStack(alignment: .topLeading) {
+                    gaugeValue("KM/H", tint: WF2Color.muted, l)
+                        .wf2Placed(CGRect(x: 13 * l.scaleX, y: 88 * l.scaleY, width: 155 * l.scaleX, height: 91 * l.scaleY))
+                    gaugeValue("RPM", tint: WF2Color.amber, l)
+                        .wf2Placed(CGRect(x: 270 * l.scaleX, y: 88 * l.scaleY, width: 142 * l.scaleX, height: 91 * l.scaleY))
+                    VStack(spacing: 0) {
+                        Text("–").font(.system(size: 59 * l.scale, weight: .black))
+                        Text("GEAR").font(.system(size: 13 * l.scale, weight: .bold))
+                    }
+                    .foregroundStyle(WF2Color.background)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(WF2Color.amber, in: RoundedRectangle(cornerRadius: 7 * l.scale))
+                    .wf2Placed(CGRect(x: 174 * l.scaleX, y: 87 * l.scaleY, width: 80 * l.scaleX, height: 91 * l.scaleY))
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Game telemetry unavailable: speed, gear and RPM")
+        }
+
+        private func gaugeValue(_ label: String, tint: Color, _ l: WF2Layout) -> some View {
+            VStack(spacing: 0) {
+                Text("—").font(.system(size: 58 * l.scale, weight: .black).italic())
+                Text(label).font(.system(size: 13 * l.scale, weight: .medium)).foregroundStyle(tint)
+            }
+        }
+
+        @ViewBuilder private func wheel(_ l: WF2Layout) -> some View {
+            let diameter = 332 * l.scale
+            let center = CGPoint(x: 600 * l.scaleX, y: 460 * l.scaleY)
+            let box = CGRect(x: center.x - diameter / 2, y: center.y - diameter / 2, width: diameter, height: diameter)
+            ZStack {
+                Circle().fill(WF2Color.inset).overlay { Circle().strokeBorder(WF2Color.edge, lineWidth: 2 * l.scale) }
+                Canvas { context, size in
+                    let mid = size.width / 2
+                    for i in 0..<72 {
+                        let a = Double(i) * .pi / 36 - .pi / 2
+                        let big = i.isMultiple(of: 6)
+                        let r = mid - 8 * l.scale
+                        let inner = r - (big ? 14 : 7) * l.scale
+                        let dx = CGFloat(cos(a)), dy = CGFloat(sin(a))
+                        var tick = Path()
+                        tick.move(to: CGPoint(x: mid + r * dx, y: mid + r * dy))
+                        tick.addLine(to: CGPoint(x: mid + inner * dx, y: mid + inner * dy))
+                        let index = (i + 36) % 72 - 36
+                        let live = (state.angle >= 0 ? index >= 0 : index <= 0) && abs(index * 5) <= abs(state.angle)
+                        context.stroke(tick, with: .color(live ? WF2Color.amber : WF2Color.muted),
+                                       lineWidth: (big ? 2.6 : 1) * l.scale)
+                    }
+                }
+                ZStack {
+                    Circle().fill(WF2Color.background).frame(width: 268 * l.scale)
+                    ForEach(0..<3) { i in
+                        ZStack {
+                            Capsule().fill(WF2Color.muted.opacity(0.64))
+                                .frame(width: 28 * l.scale, height: 98 * l.scale).offset(y: -75 * l.scale)
+                            ForEach(0..<2) { hole in
+                                Circle().fill(WF2Color.background).frame(width: 10 * l.scale)
+                                    .offset(y: -(72 + CGFloat(hole) * 18) * l.scale)
+                            }
+                        }
+                        .rotationEffect(.degrees(Double(i) * 120 - 30))
+                    }
+                    Circle().strokeBorder(WF2Color.edge, lineWidth: 21 * l.scale).frame(width: 268 * l.scale)
+                    Circle().strokeBorder(WF2Color.muted, lineWidth: 14 * l.scale).frame(width: 260 * l.scale)
+                    Rectangle().fill(WF2Color.amber).frame(width: 14 * l.scale, height: 26 * l.scale)
+                        .offset(y: -125 * l.scale)
+                }
+                .rotationEffect(.degrees(Double(state.angle)))
+                VStack(spacing: 5 * l.scale) {
+                    Text("\(state.angle > 0 ? "+" : "")\(state.angle)°")
+                        .font(.system(size: 32 * l.scale, weight: .bold).monospacedDigit())
+                    if gyro.isAvailable {
+                        Text("LX \(signedLX)%").font(.system(size: 15 * l.scale, weight: .bold))
+                            .foregroundStyle(WF2Color.amber)
+                    } else {
+                        Text(link.canDrive(route) ? "NO MOTION" : "INPUT OFFLINE")
+                            .font(.system(size: 11 * l.scale, weight: .bold)).foregroundStyle(WF2Color.amber)
+                    }
+                }
+                .frame(width: 132 * l.scale, height: 132 * l.scale)
+                .background(WF2Color.background, in: Circle())
+                .overlay { Circle().strokeBorder(WF2Color.muted.opacity(0.7), lineWidth: 3 * l.scale) }
+            }
+            .wf2Placed(box)
+
+            let ratio = Double(state.held.lx) / 127
+            Canvas { context, size in
+                let middle = size.width / 2
+                let moved = middle + CGFloat(ratio) * middle
+                let h = size.height / 2
+                let bar = CGRect(x: 0, y: h - 4 * l.scale, width: size.width, height: 8 * l.scale)
+                context.fill(Path(roundedRect: bar, cornerRadius: 4 * l.scale), with: .color(WF2Color.edge))
+                let active = CGRect(x: min(middle, moved), y: bar.minY, width: abs(moved - middle), height: bar.height)
+                context.fill(Path(active), with: .color(WF2Color.amber))
+                let mark = CGRect(x: middle - l.scale, y: 0, width: 2 * l.scale, height: size.height)
+                context.fill(Path(mark), with: .color(WF2Color.text))
+                let dot = CGRect(x: moved - 7 * l.scale, y: h - 7 * l.scale, width: 14 * l.scale, height: 14 * l.scale)
+                context.fill(Path(ellipseIn: dot), with: .color(WF2Color.amber))
+            }
+            .wf2Placed(l.rect(451, 639, 298, 21))
+            Text("L").font(.system(size: 13 * l.scale)).foregroundStyle(WF2Color.muted).wf2Placed(l.rect(405, 639, 26, 21))
+            Text("R").font(.system(size: 13 * l.scale)).foregroundStyle(WF2Color.muted).wf2Placed(l.rect(769, 639, 26, 21))
+        }
+
+        private var signedLX: String {
+            let percent = Int((Double(state.held.lx) * 100 / 127).rounded())
+            return percent > 0 ? "+\(percent)" : "\(percent)"
+        }
+
+        @ViewBuilder private func hGate(_ l: WF2Layout) -> some View {
+            plate(WF2Color.inset, scale: l.scale).wf2Placed(l.rightTop)
+            Canvas { context, _ in
+                var gate = Path()
+                func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * l.scaleX, y: y * l.scaleY) }
+                gate.move(to: p(51, 97))
+                gate.addLine(to: p(297, 97))
+                for x in [CGFloat(51), 133, 215, 297] {
+                    gate.move(to: p(x, x == 297 ? 97 : 40))
+                    gate.addLine(to: p(x, 153))
+                }
+                context.stroke(gate, with: .color(WF2Color.background), style: StrokeStyle(lineWidth: 15 * l.scale, lineCap: .round))
+                context.stroke(gate, with: .color(WF2Color.edge), style: StrokeStyle(lineWidth: 3 * l.scale, lineCap: .round))
+                if state.gear != .neutral {
+                    let selected = l.gear(state.gear)
+                    let x = selected.midX - l.rightTop.minX
+                    let y = selected.midY - l.rightTop.minY
+                    var active = Path()
+                    active.move(to: CGPoint(x: x, y: 97 * l.scaleY))
+                    active.addLine(to: CGPoint(x: x, y: y))
+                    context.stroke(active, with: .color(WF2Color.amber), lineWidth: 8 * l.scale)
+                }
+            }
+            .wf2Placed(l.rightTop)
+            ForEach(WF2Gear.allCases, id: \.self) { gear in
+                let isSelected = gear == state.gear
+                let buttonSize = (gear == .neutral ? 28.0 : isSelected ? 56.0 : 47.0) * l.scale
+                Text(gear.rawValue)
+                    .font(.system(size: (gear == .neutral ? 14 : 25) * l.scale, weight: .bold))
+                    .foregroundStyle(isSelected ? WF2Color.background : gear == .reverse ? WF2Color.red : WF2Color.text)
+                    .frame(width: buttonSize, height: buttonSize)
+                    .background(isSelected ? WF2Color.amber : gear == .neutral ? WF2Color.inset : WF2Color.edge.opacity(0.32), in: Circle())
+                    .overlay {
+                        if isSelected, gear != .neutral {
+                            Circle().strokeBorder(WF2Color.amber, lineWidth: 2 * l.scale)
+                                .padding(-5 * l.scale)
+                        } else {
+                            Circle().strokeBorder(WF2Color.edge, lineWidth: l.scale)
+                        }
+                    }
+                    .wf2Placed(l.gear(gear))
+            }
+        }
+
+        @ViewBuilder private func adjustableControls(_ l: WF2Layout) -> some View {
+            Button { gyro.recenterWF2() } label: {
+                controlPlate("RECENTER", hint: "ZERO LX", tint: WF2Color.muted, l)
+            }
+            .buttonStyle(.plain)
+            .wf2Placed(l.recenter)
+
+            ZStack {
+                plate(WF2Color.inset, scale: l.scale, corner: 8)
+                HStack {
+                    if shifter == .paddles { limitStep(-1, l) }
+                    Spacer()
+                    Text("FULL LX").font(.system(size: 14 * l.scale, weight: .semibold)).foregroundStyle(WF2Color.muted)
+                    Spacer()
+                    Text("±\(state.limit)°").font(.system(size: 27 * l.scale, weight: .bold).monospacedDigit())
+                    Spacer()
+                    if shifter == .paddles {
+                        limitStep(1, l)
+                    } else {
+                        Text("\(state.limit * 2)° TOTAL")
+                            .font(.system(size: 13 * l.scale)).foregroundStyle(WF2Color.muted)
+                        Spacer()
+                    }
+                }
+                .padding(7 * l.scale)
+            }
+            .wf2Placed(l.rect(386, 676, 428, 58))
+
+            if shifter == .hPattern {
+                VStack(alignment: .leading, spacing: 14 * l.scale) {
+                    Text("STEERING LIMIT").font(.system(size: 13 * l.scale, weight: .medium)).foregroundStyle(WF2Color.ice)
+                    HStack(spacing: 7 * l.scale) {
+                        ForEach(WF2Input.limits, id: \.self) { limit in
+                            Button {
+                                gyro.setWF2Limit(limit)
+                            } label: {
+                                Text("\(limit)°").font(.system(size: 16 * l.scale, weight: .bold))
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .foregroundStyle(state.limit == limit ? WF2Color.background : WF2Color.text)
+                                    .background(state.limit == limit ? WF2Color.ice : WF2Color.background,
+                                                in: RoundedRectangle(cornerRadius: 4 * l.scale))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(state.limit == limit ? .isSelected : [])
+                        }
+                    }
+                }
+                .padding(20 * l.scale)
+                .background { plate(WF2Color.coldPlate, edge: WF2Color.ice.opacity(0.45), scale: l.scale) }
+                .wf2Placed(l.leftStrip)
+            }
+        }
+
+        private func limitStep(_ delta: Int, _ l: WF2Layout) -> some View {
+            let steps = WF2Input.limits
+            let next = (steps.firstIndex(of: state.limit) ?? 1) + delta
+            let enabled = steps.indices.contains(next)
+            return Button {
+                if enabled { gyro.setWF2Limit(steps[next]) }
+            } label: {
+                Text(delta < 0 ? "−" : "+")
+                    .font(.system(size: 25 * l.scale, weight: .bold)).foregroundStyle(WF2Color.amber)
+                    .frame(width: 46 * l.scaleX).frame(maxHeight: .infinity)
+                    .background { plate(WF2Color.edge.opacity(0.55), scale: l.scale, corner: 4) }
+                    .opacity(enabled ? 1 : 0.4)
+            }
+            .buttonStyle(.plain)
+            .disabled(!enabled)
+            .accessibilityLabel(delta < 0 ? "Decrease steering limit" : "Increase steering limit")
+        }
+
+        private func menu(_ l: WF2Layout) -> some View {
+            ZStack {
+                WF2Color.background.opacity(0.84).ignoresSafeArea()
+                VStack(spacing: 12 * l.scale) {
+                    Text("WF2 MENU").font(.system(size: 26 * l.scale, weight: .black))
+                    Text("Controls released • choose an input mode")
+                        .font(.system(size: 17 * l.scale)).foregroundStyle(WF2Color.muted)
+                    HStack {
+                        modeButton(.analog)
+                        modeButton(.keyboard)
+                    }
+                    Text("Gamepad: \(link.gamepads.isEmpty ? "not subscribed" : "subscribed")   •   Keyboard: \(link.keyboards.isEmpty ? "not subscribed" : "subscribed")")
+                    if route == .analog {
+                        Text("Bind X / Z / Rz and buttons 1–3 in WF2.\nShifting also needs keyboard bindings.")
+                    } else {
+                        Text("Bind A/D steering, S/W brake/throttle, Space handbrake, C clutch, R reset.")
+                    }
+                    Text("Bind Q/E for paddles, 1–6 / V for gears, N for optional Neutral.\nSubscription does not confirm a game binding.")
+                    HStack {
+                        Button("Resume", action: resume).tint(WF2Color.green)
+                        Button("Exit WF2", action: exit)
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .multilineTextAlignment(.center)
+                .padding(23 * l.scale)
+                .background { plate(WF2Color.plate, scale: l.scale) }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+
+        private func modeButton(_ selection: WF2Route) -> some View {
+            Button(selection.rawValue) { selectRoute(selection) }
+                .buttonStyle(.borderedProminent)
+                .tint(selection == route ? WF2Color.amber : WF2Color.edge)
         }
     }
 
     private struct WF2TouchSurface: UIViewRepresentable {
         let gyro: GyroAimController
+        let layout: WF2Layout
 
-        func makeUIView(context: Context) -> WF2TouchView { WF2TouchView(gyro: gyro) }
-        func updateUIView(_ view: WF2TouchView, context: Context) {}
+        func makeUIView(context: Context) -> WF2TouchView { WF2TouchView(gyro: gyro, layout: layout) }
+        func updateUIView(_ view: WF2TouchView, context: Context) { view.layout = layout }
     }
 
-    /// A single multi-touch view keeps throttle ownership across the strip boundary.
-    /// Each begin gets a fresh ID; a touch still down after neutralization has no state
-    /// to mutate even if UIKit subsequently delivers moves for it.
+    /// One raw multi-touch view; a beginning touch owns its region until it ends.
     private final class WF2TouchView: UIView {
         private weak var gyro: GyroAimController?
-        private var ids: [ObjectIdentifier: UUID] = [:]
+        var layout: WF2Layout
+        private var ids: [ObjectIdentifier: (id: UUID, region: WF2Region)] = [:]
 
-        init(gyro: GyroAimController) {
+        init(gyro: GyroAimController, layout: WF2Layout) {
             self.gyro = gyro
+            self.layout = layout
             super.init(frame: .zero)
             backgroundColor = .clear
             isMultipleTouchEnabled = true
@@ -105,23 +607,24 @@
         required init?(coder: NSCoder) { return nil }
 
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-            let layout = WF2Layout(size: bounds.size)
-            for touch in touches {
-                guard let region = layout.region(at: touch.location(in: self)) else { continue }
+            // Deterministic last selection if UIKit reports simultaneous beginnings.
+            for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
+                let point = touch.location(in: self)
+                guard let region = layout.region(at: point) else { continue }
                 let id = UUID()
-                ids[ObjectIdentifier(touch)] = id
-                gyro?.beginWF2Touch(id, in: region)
+                ids[ObjectIdentifier(touch)] = (id, region)
+                gyro?.beginWF2Touch(id, in: region, level: layout.pedalLevel(at: point.y))
             }
         }
 
         override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-            let layout = WF2Layout(size: bounds.size)
             for touch in touches {
-                guard let id = ids[ObjectIdentifier(touch)] else { continue }
-                // A brief excursion from RESET between delivered events still cancels the hold.
-                let samples = event?.coalescedTouches(for: touch) ?? [touch]
+                guard let owned = ids[ObjectIdentifier(touch)] else { continue }
+                // Do not miss an excursion from RESET; only the latest pedal level needs to send.
+                let samples = owned.region == .recovery ? event?.coalescedTouches(for: touch) ?? [touch] : [touch]
                 for sample in samples {
-                    gyro?.moveWF2Touch(id, to: layout.region(at: sample.location(in: self)))
+                    let point = sample.location(in: self)
+                    gyro?.moveWF2Touch(owned.id, to: layout.region(at: point), level: layout.pedalLevel(at: point.y))
                 }
             }
         }
@@ -131,8 +634,8 @@
 
         private func release(_ touches: Set<UITouch>) {
             for touch in touches {
-                guard let id = ids.removeValue(forKey: ObjectIdentifier(touch)) else { continue }
-                gyro?.endWF2Touch(id)
+                guard let owned = ids.removeValue(forKey: ObjectIdentifier(touch)) else { continue }
+                gyro?.endWF2Touch(owned.id)
             }
         }
     }

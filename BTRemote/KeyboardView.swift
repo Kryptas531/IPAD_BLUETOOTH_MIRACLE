@@ -64,6 +64,8 @@ struct KeyboardView: View {
         @State private var wf2Selected = false
         @State private var wf2MenuOpen = false
         @State private var wf2LandscapeVisible = false
+        @State private var wf2Route = WF2Route.analog
+        @State private var wf2Shifter = WF2Shifter.paddles
     #endif
     @State private var text = ""
     @State private var sent = ""
@@ -79,8 +81,11 @@ struct KeyboardView: View {
     @StateObject private var typist = KeyTypist()
 
     var body: some View {
-        if hid.isActive || developerMode {
+        if hid.isActive || developerMode || showsWF2 {
             editor
+                #if os(iOS)
+                    .navigationBarHidden(showsWF2)
+                #endif
         } else {
             NotConnectedView(icon: "keyboard", goToSetup: goToSetup)
         }
@@ -266,7 +271,7 @@ struct KeyboardView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
         }
-        .padding()
+        .padding(.all, showsWF2 ? 0 : nil)
         .onChange(of: liveTyping) { _ in clear() }
         .task(id: padMode) {
             gameChromeVisible = true
@@ -299,9 +304,8 @@ struct KeyboardView: View {
             // cached into a disconnected host, and never survives locally into the next session.
             // A reconnect restarts the same single motion pipeline and re-baselines it.
             .onChange(of: lowEnergy.connectedCentrals) { centrals in
-                if showsWF2 {
-                    restartWF2ForLinkChange()
-                } else if centrals.isEmpty {
+                guard !showsWF2 else { return }
+                if centrals.isEmpty {
                     gyro.stop()
                 } else {
                     configureGyro()
@@ -315,15 +319,18 @@ struct KeyboardView: View {
             // host that has no gamepad. A host that (re)subscribes while RACING is selected
             // restarts the same single motion pipeline and re-baselines it.
             .onChange(of: lowEnergy.gamepadSubscribedCentrals) { centrals in
-                if showsWF2 {
-                    restartWF2ForLinkChange()
-                } else if centrals.isEmpty {
+                guard !showsWF2 else { return }
+                if centrals.isEmpty {
                     gyro.stop()
                 } else if gameInputMode == .racing {
                     configureGyro()
                 }
             }
+            .onChange(of: wf2Link) { _ in
+                if showsWF2 { restartWF2ForLinkChange() }
+            }
             .onChange(of: lowEnergy.isHIDServiceAdded) { added in
+                guard !showsWF2 else { return }
                 if added {
                     configureGyro()
                 } else {
@@ -523,6 +530,15 @@ struct KeyboardView: View {
     }
 
     #if os(iOS)
+        private var wf2Link: WF2Link {
+            let hosts = lowEnergy.connectedCentrals.subtracting(lowEnergy.inactiveCentrals)
+            return WF2Link(
+                service: lowEnergy.isHIDServiceAdded, hosts: hosts,
+                gamepads: lowEnergy.gamepadSubscribedCentrals.intersection(hosts),
+                keyboards: lowEnergy.keyboardSubscribedCentrals.intersection(hosts)
+            )
+        }
+
         /// Apply the slider value to the running source only. Changing sensitivity must
         /// not restart CoreMotion or clear the attitude baseline, otherwise moving the
         /// slider re-baselines the gyro mid-use and loses deltas (SPEC §5.1 C/G).
@@ -536,9 +552,9 @@ struct KeyboardView: View {
         /// mapping; `sensitivity` stays the §5.1 mouse setting and racing does not use it.
         @MainActor private func configureGyro() {
             if showsWF2 {
-                if wf2LandscapeVisible, !wf2MenuOpen, scenePhase == .active, hid.isActive,
-                   !lowEnergy.connectedCentrals.isEmpty, !lowEnergy.gamepadSubscribedCentrals.isEmpty {
-                    gyro.startWF2(hid)
+                let link = wf2Link
+                if wf2LandscapeVisible, !wf2MenuOpen, scenePhase == .active, link.canDrive(wf2Route) {
+                    gyro.startWF2(hid, route: wf2Route, hasKeyboard: link.canSendKeys(wf2Route))
                 } else if gyro.isWF2Active {
                     gyro.stop()
                 }
@@ -573,6 +589,10 @@ struct KeyboardView: View {
         private func enterWF2() {
             gyro.stop()
             focused = false
+            showKeyboard = false
+            wf2Route = .analog
+            wf2Shifter = .paddles
+            gyro.setWF2Limit(120)
             wf2Selected = true
         }
 
@@ -592,7 +612,19 @@ struct KeyboardView: View {
         @ViewBuilder private func wf2Surface(landscape: Bool) -> some View {
             if landscape {
                 WF2DeckView(
-                    gyro: gyro, menuOpen: wf2MenuOpen,
+                    gyro: gyro, shifter: wf2Shifter, route: wf2Route, link: wf2Link,
+                    menuOpen: wf2MenuOpen,
+                    selectShifter: { selection in
+                        guard selection != wf2Shifter else { return }
+                        gyro.stop()
+                        wf2Shifter = selection
+                        configureGyro()
+                    },
+                    selectRoute: { selection in
+                        guard selection != wf2Route else { return }
+                        gyro.stop()
+                        wf2Route = selection
+                    },
                     openMenu: {
                         gyro.stop()
                         wf2MenuOpen = true

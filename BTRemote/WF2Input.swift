@@ -1,30 +1,88 @@
 import Foundation
 
-/// §5.3: touch ownership remains with the region where the touch began.
-enum WF2Region: Equatable {
-    case brake
-    case throttle
-    case handbrake
-    case recovery
+enum WF2Shifter: String, CaseIterable {
+    case paddles = "PADDLES"
+    case hPattern = "H-PATTERN"
 }
 
-/// The drawn targets and UIKit hit tests use the same rectangles.
-struct WF2Layout {
-    let brake: CGRect
-    let throttle: CGRect
-    let handbrake: CGRect
-    let recovery: CGRect
+enum WF2Route: String {
+    case analog = "Analog"
+    case keyboard = "Keyboard (digital)"
+}
 
-    init(size: CGSize) {
-        let pedalTop = size.height * 0.54
-        let pedalWidth = size.width * 0.33
-        brake = CGRect(x: 0, y: pedalTop, width: pedalWidth, height: size.height - pedalTop)
-        throttle = CGRect(x: size.width - pedalWidth, y: pedalTop, width: pedalWidth,
-                          height: size.height - pedalTop)
-        let stripHeight = min(80, size.height * 0.22)
-        handbrake = CGRect(x: throttle.minX, y: pedalTop - stripHeight, width: pedalWidth,
-                           height: stripHeight)
-        recovery = CGRect(x: size.width / 2 - 54, y: size.height - 50, width: 108, height: 50)
+enum WF2Gear: String, CaseIterable {
+    case first = "1", second = "2", third = "3", fourth = "4", fifth = "5", sixth = "6"
+    case neutral = "N", reverse = "R"
+
+    var key: Keycode {
+        switch self {
+        case .first: .digit1
+        case .second: .digit2
+        case .third: .digit3
+        case .fourth: .digit4
+        case .fifth: .digit5
+        case .sixth: .digit6
+        case .neutral: .n
+        case .reverse: .v
+        }
+    }
+}
+
+enum WF2Region: Equatable {
+    case brake, throttle, handbrake, clutch, recovery, down, up
+    case gear(WF2Gear)
+}
+
+struct WF2Link: Equatable {
+    let service: Bool
+    let hosts: Set<UUID>
+    let gamepads: Set<UUID>
+    let keyboards: Set<UUID>
+
+    func canDrive(_ route: WF2Route) -> Bool {
+        service && !(route == .analog ? gamepads : keyboards).isEmpty
+    }
+
+    func canSendKeys(_ route: WF2Route) -> Bool {
+        canDrive(route) && (route == .keyboard || !gamepads.isDisjoint(with: keyboards))
+    }
+}
+
+/// Design-space rectangles are shared by SwiftUI drawing and the multi-touch hit test.
+struct WF2Layout: Equatable {
+    static let designWidth: CGFloat = 1200
+    static let designHeight: CGFloat = 834
+
+    let size: CGSize
+    var scaleX: CGFloat { size.width / Self.designWidth }
+    var scaleY: CGFloat { size.height / Self.designHeight }
+    var scale: CGFloat { min(scaleX, scaleY) }
+    let shifter: WF2Shifter
+
+    func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
+        CGRect(x: x * scaleX, y: y * scaleY, width: w * scaleX, height: h * scaleY)
+    }
+
+    var leftTop: CGRect { rect(20, 84, 350, 193) }
+    var rightTop: CGRect { rect(830, 84, 350, 193) }
+    var leftStrip: CGRect { rect(20, 293, 350, 102) }
+    var handbrake: CGRect { rect(830, 293, 350, 102) }
+    var brake: CGRect { rect(20, 411, 350, 402) }
+    var throttle: CGRect { rect(830, 411, 350, 402) }
+    var recovery: CGRect { rect(607, 747, 207, 66) }
+    var recenter: CGRect { rect(386, 747, 207, 66) }
+
+    func gear(_ gear: WF2Gear) -> CGRect {
+        switch gear {
+        case .first: rect(851, 94, 60, 60)
+        case .second: rect(851, 207, 60, 60)
+        case .third: rect(933, 94, 60, 60)
+        case .fourth: rect(933, 207, 60, 60)
+        case .fifth: rect(1015, 94, 60, 60)
+        case .sixth: rect(1015, 207, 60, 60)
+        case .neutral: rect(1097, 128, 60, 60)
+        case .reverse: rect(1097, 207, 60, 60)
+        }
     }
 
     func region(at point: CGPoint) -> WF2Region? {
@@ -32,63 +90,95 @@ struct WF2Layout {
         if throttle.contains(point) { return .throttle }
         if handbrake.contains(point) { return .handbrake }
         if recovery.contains(point) { return .recovery }
+        switch shifter {
+        case .paddles:
+            if leftTop.contains(point) { return .down }
+            if rightTop.contains(point) { return .up }
+            if leftStrip.contains(point) { return .clutch }
+        case .hPattern:
+            if leftTop.contains(point) { return .clutch }
+            for gear in WF2Gear.allCases where self.gear(gear).contains(point) { return .gear(gear) }
+        }
         return nil
+    }
+
+    func pedalLevel(at y: CGFloat) -> UInt8 {
+        let travel = 221 * scaleY
+        guard travel > 0, y.isFinite else { return 0 }
+        let normalized = max(0, min(1, (770 * scaleY - y) / travel))
+        return UInt8((normalized * 255).rounded())
     }
 }
 
 struct WF2Input {
     static let recoveryHold: TimeInterval = 0.700
+    static let limits = [90, 120, 150, 180]
 
-    private enum Hold {
-        case brake
-        case throttle(handbrake: Bool)
-        case handbrake
-        case recovery
+    private struct Hold {
+        let region: WF2Region
+        var level: UInt8
     }
 
     private var holds: [UUID: Hold] = [:]
     private var recovery: (id: UUID, deadline: TimeInterval, fired: Bool)?
     private var currentPose: RacingQuaternion?
     private var baseline: RacingQuaternion?
-    private var steering: Int8 = 0
+    private var wrappedAngle = 0.0
+    private var physicalAngle = 0.0
+    private(set) var limit = 120
+    private(set) var gear = WF2Gear.neutral
+    var angle: Double { max(-Double(limit), min(Double(limit), physicalAngle)) }
 
     var report: GamepadReport {
-        var report = GamepadReport(lx: steering)
+        var report = GamepadReport(lx: Int8((angle / Double(limit) * 127).rounded()))
         for hold in holds.values {
-            switch hold {
-            case .brake: report.lt = .max
-            case let .throttle(handbrake):
-                report.rt = .max
-                if handbrake { report.buttons.insert(.a) }
+            switch hold.region {
+            case .brake: report.lt = max(report.lt, hold.level)
+            case .throttle: report.rt = max(report.rt, hold.level)
             case .handbrake: report.buttons.insert(.a)
-            case .recovery: break
+            case .clutch: report.buttons.insert(.x)
+            default: break
             }
         }
         if recovery?.fired == true { report.buttons.insert(.b) }
         return report
     }
 
-    /// Returns a deadline only when the touch acquired the sole recovery target.
-    mutating func begin(_ id: UUID, in region: WF2Region, now: TimeInterval) -> TimeInterval? {
-        guard holds[id] == nil else { return nil }
-        switch region {
-        case .brake: holds[id] = .brake
-        case .throttle: holds[id] = .throttle(handbrake: false)
-        case .handbrake: holds[id] = .handbrake
-        case .recovery:
-            guard recovery == nil else { return nil }
-            let deadline = now + Self.recoveryHold
-            recovery = (id, deadline, false)
-            holds[id] = .recovery
-            return deadline
+    func keyboardReport(for route: WF2Route) -> KeyboardReport {
+        func holding(_ region: WF2Region) -> Bool { holds.values.contains { $0.region == region } }
+        var keys: [Keycode] = []
+        if gear != .neutral || holding(.gear(.neutral)) { keys.append(gear.key) }
+        if holding(.down) { keys.append(.q) }
+        if holding(.up) { keys.append(.e) }
+
+        if route == .keyboard {
+            let gamepad = report
+            if angle <= -0.12 * Double(limit) { keys.append(.a) }
+            if angle >= 0.12 * Double(limit) { keys.append(.d) }
+            if gamepad.lt >= 64 { keys.append(.s) }
+            if gamepad.rt >= 64 { keys.append(.w) }
+            if gamepad.buttons.contains(.a) { keys.append(.space) }
+            if gamepad.buttons.contains(.x) { keys.append(.c) }
+            if gamepad.buttons.contains(.b) { keys.append(.r) }
         }
-        return nil
+        return KeyboardReport(keys: Array(keys.prefix(6)))
     }
 
-    mutating func move(_ id: UUID, to region: WF2Region?) {
-        guard let hold = holds[id] else { return }
-        switch hold {
-        case .throttle: holds[id] = .throttle(handbrake: region == .handbrake)
+    /// Returns a deadline only when the touch acquired the sole recovery target.
+    mutating func begin(_ id: UUID, in region: WF2Region, level: UInt8 = 0, now: TimeInterval) -> TimeInterval? {
+        guard holds[id] == nil else { return nil }
+        if region == .recovery, recovery != nil { return nil }
+        holds[id] = Hold(region: region, level: level)
+        if case let .gear(selected) = region { gear = selected }
+        guard region == .recovery else { return nil }
+        let deadline = now + Self.recoveryHold
+        recovery = (id, deadline, false)
+        return deadline
+    }
+
+    mutating func move(_ id: UUID, to region: WF2Region?, level: UInt8 = 0) {
+        switch holds[id]?.region {
+        case .brake, .throttle: holds[id]?.level = level
         case .recovery where region != .recovery: end(id)
         default: break
         }
@@ -109,16 +199,31 @@ struct WF2Input {
         recovery?.fired = true
     }
 
-    mutating func updateSteering(_ pose: RacingQuaternion) {
-        currentPose = pose
+    mutating func setLimit(_ limit: Int) {
+        guard Self.limits.contains(limit) else { return }
+        self.limit = limit
+    }
+
+    @discardableResult
+    mutating func updateSteering(_ pose: RacingQuaternion) -> Bool {
         let reference = baseline ?? pose
+        // Screen-normal twist of reference⁻¹ × pose; q and −q describe the same twist.
+        let w = reference.w * pose.w + reference.x * pose.x + reference.y * pose.y + reference.z * pose.z
+        let z = reference.w * pose.z - reference.z * pose.w - reference.x * pose.y + reference.y * pose.x
+        // Pure 180° inversion about an in-plane axis is ambiguous; keep the last valid pose.
+        guard w.isFinite, z.isFinite, hypot(w, z) > 1e-9 else { return false }
+        currentPose = pose
         baseline = reference
-        steering = RacingMapper.axis(fromAngle: RacingMapper.screenNormalDegrees(from: reference, to: pose))
+        let wrapped = (-2 * atan2(z, w) * 180 / Double.pi).remainder(dividingBy: 360)
+        physicalAngle += (wrapped - wrappedAngle).remainder(dividingBy: 360)
+        wrappedAngle = wrapped
+        return true
     }
 
     mutating func recenter() {
         baseline = currentPose
-        steering = 0
+        wrappedAngle = 0
+        physicalAngle = 0
     }
 
     mutating func clearSteering() {
@@ -127,6 +232,9 @@ struct WF2Input {
     }
 
     mutating func neutralize() {
-        self = Self()
+        holds.removeAll()
+        recovery = nil
+        gear = .neutral
+        clearSteering()
     }
 }

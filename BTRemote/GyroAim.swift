@@ -221,7 +221,19 @@ struct RacingSourceState: Sendable {
         private var wf2 = WF2Input()
         private var wf2RecoveryTask: Task<Void, Never>?
         private(set) var isWF2Active = false
-        @Published private(set) var wf2Held = GamepadReport.zero
+        @Published private(set) var wf2Display = WF2Display()
+        private var wf2Route: WF2Route = .analog
+        private var wf2HasKeyboard = false
+        private var wf2LastGamepad = GamepadReport.zero
+        private var wf2LastKeyboard = KeyboardReport.zero
+
+        struct WF2Display: Equatable {
+            var held = GamepadReport.zero
+            var angle = 0
+            var gear = WF2Gear.neutral
+            var limit = 120
+            var paddles: [Keycode] = []
+        }
 
         /// Fractional mouse counts left over from the previous sample. A 10 ms
         /// sample at the default 180 counts/radian needs ~0.32 deg of rotation for
@@ -270,7 +282,7 @@ struct RacingSourceState: Sendable {
                     self.handle(sample)
                 }
             }
-            isAvailable = true
+            if !isWF2Active { isAvailable = true }
         }
 
         /// Stop producing gyro deltas (touch stays the only GAME input source).
@@ -283,9 +295,12 @@ struct RacingSourceState: Sendable {
             if isWF2Active {
                 isWF2Active = false
                 cancelWF2Recovery()
-                if wf2.report != .zero { hid.sendGamepad(.zero) }
+                if wf2LastGamepad != .zero { hid.sendGamepad(.zero) }
+                if wf2LastKeyboard != .zero { hid.sendKeyboard(.zero) }
+                wf2LastGamepad = .zero
+                wf2LastKeyboard = .zero
                 wf2.neutralize()
-                if wf2Held != .zero { wf2Held = .zero }
+                publishWF2()
             }
             previous = nil
             carryX = 0
@@ -320,18 +335,28 @@ struct RacingSourceState: Sendable {
 
         // MARK: WF2 sources (SPEC §5.3)
 
-        func startWF2(_ hid: HIDInput) {
+        func startWF2(_ hid: HIDInput, route: WF2Route, hasKeyboard: Bool) {
             guard !isWF2Active else { return }
             stop()
             isWF2Active = true
+            wf2Route = route
+            wf2HasKeyboard = hasKeyboard
             start(hid)
+            // A previously inactive recipient may have missed the neutral on suspension.
+            // Seed the new route before accepting fresh touches, but never replay held input.
+            if route == .analog { hid.sendGamepad(.zero) }
+            if hasKeyboard { hid.sendKeyboard(.zero) }
         }
 
-        func beginWF2Touch(_ id: UUID, in region: WF2Region) {
+        func beginWF2Touch(_ id: UUID, in region: WF2Region, level: UInt8) {
             guard isWF2Active else { return }
-            let before = wf2.report
-            let deadline = wf2.begin(id, in: region, now: ProcessInfo.processInfo.systemUptime)
-            sendWF2Change(from: before)
+            switch region {
+            case .gear, .down, .up:
+                guard wf2HasKeyboard else { return }
+            default: break
+            }
+            let deadline = wf2.begin(id, in: region, level: level, now: ProcessInfo.processInfo.systemUptime)
+            publishWF2()
             guard let deadline else { return }
             wf2RecoveryTask = Task { [weak self] in
                 while !Task.isCancelled {
@@ -343,37 +368,37 @@ struct RacingSourceState: Sendable {
                     guard let self, self.isWF2Active, self.wf2.recoveryDeadline(for: id) == deadline else {
                         return
                     }
-                    let before = self.wf2.report
                     self.wf2.advanceRecovery(id, now: now)
-                    self.sendWF2Change(from: before)
+                    self.publishWF2()
                     self.wf2RecoveryTask = nil
                     return
                 }
             }
         }
 
-        func moveWF2Touch(_ id: UUID, to region: WF2Region?) {
+        func moveWF2Touch(_ id: UUID, to region: WF2Region?, level: UInt8) {
             guard isWF2Active else { return }
-            let before = wf2.report
             let pending = wf2.recoveryDeadline(for: id) != nil
-            wf2.move(id, to: region)
+            wf2.move(id, to: region, level: level)
             if pending, wf2.recoveryDeadline(for: id) == nil { cancelWF2Recovery() }
-            sendWF2Change(from: before)
+            publishWF2()
         }
 
         func endWF2Touch(_ id: UUID) {
             guard isWF2Active else { return }
-            let before = wf2.report
             if wf2.recoveryDeadline(for: id) != nil { cancelWF2Recovery() }
             wf2.end(id)
-            sendWF2Change(from: before)
+            publishWF2()
         }
 
         func recenterWF2() {
-            guard isWF2Active else { return }
-            let before = wf2.report
             wf2.recenter()
-            sendWF2Change(from: before)
+            publishWF2()
+        }
+
+        func setWF2Limit(_ limit: Int) {
+            wf2.setLimit(limit)
+            publishWF2()
         }
 
         private func cancelWF2Recovery() {
@@ -381,13 +406,24 @@ struct RacingSourceState: Sendable {
             wf2RecoveryTask = nil
         }
 
-        private func sendWF2Change(from previous: GamepadReport) {
+        private func publishWF2() {
             let report = wf2.report
-            guard report != previous else { return }
-            hid.sendGamepad(report)
-            var held = report
-            held.lx = 0
-            if held != wf2Held { wf2Held = held }
+            if isWF2Active, wf2Route == .analog, wf2LastGamepad != report {
+                wf2LastGamepad = report
+                hid.sendGamepad(report)
+            }
+            if isWF2Active, wf2HasKeyboard {
+                let keyboard = wf2.keyboardReport(for: wf2Route)
+                if wf2LastKeyboard != keyboard {
+                    wf2LastKeyboard = keyboard
+                    hid.sendKeyboard(keyboard)
+                }
+            }
+            let display = WF2Display(
+                held: report, angle: Int(wf2.angle.rounded()), gear: wf2.gear, limit: wf2.limit,
+                paddles: wf2.keyboardReport(for: .analog).keys
+            )
+            if wf2Display != display { wf2Display = display }
         }
 
         private func wf2MotionFailed(generation: UInt64) {
@@ -396,9 +432,8 @@ struct RacingSourceState: Sendable {
             manager.stopDeviceMotionUpdates()
             isRunning = false
             isAvailable = false
-            let before = wf2.report
             wf2.clearSteering()
-            sendWF2Change(from: before)
+            publishWF2()
         }
 
         // MARK: racing sources (SPEC §5.2 E/I/J/L)
@@ -466,10 +501,9 @@ struct RacingSourceState: Sendable {
 
         private func handle(_ current: RacingQuaternion) {
             if isWF2Active {
-                guard isRunning else { return }
-                let before = wf2.report
-                wf2.updateSteering(current)
-                sendWF2Change(from: before)
+                guard isRunning, wf2.updateSteering(current) else { return }
+                if !isAvailable { isAvailable = true }
+                publishWF2()
                 return
             }
             guard let p = previous else {

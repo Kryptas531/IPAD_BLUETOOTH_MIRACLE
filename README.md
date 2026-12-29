@@ -40,6 +40,46 @@ Windows → git push → GitHub Actions (macOS runner: xcodegen + xcodebuild, `C
 - DECK: Windows shortcuts + navigation + F-keys (page 2)
 - Verified on hardware (basic path only): pairing, mouse move/tap/scroll, typing
 
+## WF2 Derby Deck (native iPad, physical acceptance pending)
+
+In landscape, open **GAME → WF2** (tap the GAME chrome reveal control if needed). The deck
+opens in **Analog** with Paddles selected. Choose **H-Pattern** for direct gear selection.
+Menu releases the controls, shows both HID subscriptions, and lets you explicitly select
+**Keyboard (digital)**. It never switches modes or binds controls for you.
+
+1. **Windows first:** Run `joy.cpl` → select the iPad joystick → **Properties / Test**.
+   In Analog mode, check left/right steering, gradual travel and simultaneous brake/throttle,
+   and that handbrake, reset and clutch light distinct buttons. A green gamepad status means
+   subscription, not that Windows or WF2 processed a report. If no controller is listed,
+   check the pairing and gamepad subscription; a keyboard-only pairing is not Analog.
+2. **WF2 → Controls:** select the iPad controller for Analog axes/buttons if the title shows it.
+   Clear conflicting bindings as appropriate and capture each by operating just that control:
+
+   | Action | Analog | Keyboard (digital) |
+   | --- | --- | --- |
+   | Steer left/right | X / LX, signed | A / D (at 12% steering) |
+   | Brake / throttle | Z / LT and Rz / RT, independent | S / W (at 25% pedal) |
+   | Handbrake / reset / clutch | HID buttons 1 / 2 / 3, respectively | Space / R / C |
+   | Shift down / up | Q / E via keyboard | Q / E |
+   | Direct gears 1–6 / reverse | 1–6 / V via keyboard, held at the detent | Same |
+   | Neutral | Clears the held gear; also sends N while touched if Neutral can be bound | Same |
+
+   These are transmitted inputs, **not verified WF2 defaults**. Windows may use different
+   axis labels; identify each by moving only that control. Hold RESET for 0.7 s to bind it.
+   If direct gear actions aren't exposed, use Paddles. With Keyboard mode, verify key presses
+   and releases in a key tester before binding; then check that the game recognizes multiple
+   keys together. It is digital even though the on-screen control levels remain analog.
+3. **In-game or streamed:** verify with the game focused and any remote-play client in the
+   path. This app is a Bluetooth HID joystick, not an Xbox/XInput bridge. If the client or
+   title ignores this joystick or disallows mixed joystick/keyboard input, explicitly try
+   **Menu → Keyboard (digital)** and rebind in WF2. If input works in Windows but not the game,
+   record the working axes/keys and the selected in-game device/profile. Do not infer a mapping
+   from the device name or from the link badge.
+
+WF2 telemetry is not connected; speed, actual gear and RPM remain dashes, and shift LEDs remain
+unlit. The H-gate highlight only shows the deck selection. Steering and pedal levels are live
+local input indicators, not telemetry.
+
 ## Current limitations (brief)
 - The Win-key fix (`0bccedc`) + modifier hold / combined-keycap fix (`dbe36ab`) are built
   and CI-green (run `35652625241`), but physical acceptance (Win tap → Start; hold Alt +
