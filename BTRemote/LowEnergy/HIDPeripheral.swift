@@ -52,8 +52,8 @@ final class HIDPeripheral: NSObject, ObservableObject {
         ReportID.keyboard.rawValue: KeyboardReport.zero.data,
         ReportID.systemControl.rawValue: SystemControlReport.zero.data,
         ReportID.consumerControl.rawValue: ConsumerReport.zero.data,
-        // SPEC §5.2 F: a host that reads the gamepad before the first send reads neutral.
-        ReportID.gamepad.rawValue: GamepadReport.zero.data
+        // SPEC §5.2 F / §5.3 A: a host that reads the gamepad before the first send reads neutral (16 zero bytes).
+        ReportID.gamepad.rawValue: GamepadReport.neutral.data
     ]
 
     private var pendingBroadcast: (Data, CBMutableCharacteristic)?
@@ -104,10 +104,10 @@ final class HIDPeripheral: NSObject, ObservableObject {
         isReadyToSendNotification = true
         pendingBroadcast = nil
         pendingGamepad = GamepadPendingState()
-        // SPEC §5.2 F/L: after a radio reset the gamepad starts from neutral again, and a
-        // host has to subscribe again before any racing state may be sent to it.
+        // SPEC §5.2 F/L / §5.3 E: after a radio reset the gamepad starts from neutral again, and a
+        // host has to subscribe again before any racing/wheel state may be sent to it.
         gamepadSubscribedCentrals.removeAll()
-        cachedReports[ReportID.gamepad.rawValue] = GamepadReport.zero.data
+        cachedReports[ReportID.gamepad.rawValue] = GamepadReport.neutral.data
         pendingMouseDX = 0
         pendingMouseDY = 0
         pendingMouseWheel = 0
@@ -678,7 +678,7 @@ extension HIDPeripheral: @preconcurrency CBPeripheralManagerDelegate {
         if reportID(forCharacteristic: characteristic) == ReportID.gamepad.rawValue {
             gamepadSubscribedCentrals.remove(central.identifier)
             pendingGamepad = GamepadPendingState()
-            cachedReports[ReportID.gamepad.rawValue] = GamepadReport.zero.data
+            cachedReports[ReportID.gamepad.rawValue] = GamepadReport.neutral.data
         }
         guard var chars = subscribedCentrals[central.identifier] else { return }
         chars.remove(characteristic.uuid)

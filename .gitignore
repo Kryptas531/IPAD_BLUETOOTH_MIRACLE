@@ -39,3 +39,16 @@ SideStore-0.7.0-alpha/
 
 __pycache__/
 *.py[cod]
+
+# .NET build artifacts (companion/WindowsForeground*)
+bin/
+obj/
+
+# secrets, certificates, and local temp scratch — never commit
+.env
+*.env
+*.pfx
+*.pem
+*.key
+device-secret.bin
+tmp/

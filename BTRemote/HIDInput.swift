@@ -10,7 +10,7 @@ struct HIDInput {
     let sendMouse: (MouseReport) -> Void
     let sendKeyboard: (KeyboardReport) -> Void
     let sendConsumer: (ConsumerReport) -> Void
-    /// SPEC §5.2 D: additive plumbing for the Screamer racing gamepad report.
+    /// SPEC §5.2 D & §5.3 A: plumbing for the 16-byte racing/rally wheel gamepad report.
     let sendGamepad: (GamepadReport) -> Void
     let updateBattery: (UInt8) -> Void
     let isActive: Bool

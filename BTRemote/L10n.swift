@@ -451,6 +451,11 @@ extension L10n {
             "input.racing"
         }
 
+        /// SPEC §5.3 B: the nested WHEEL input source inside GAME.
+        static var wheel: LocalizedStringKey {
+            "input.wheel"
+        }
+
         /// SPEC §5.2 J: racing controls — brake (LT), gas (RT), three ability buttons.
         static var brake: LocalizedStringKey {
             "input.brake"

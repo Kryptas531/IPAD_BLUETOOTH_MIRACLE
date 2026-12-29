@@ -9,7 +9,7 @@ the iPad → BLE HID → Windows controller project; it never sends HID input it
 ## Build and run
 
 ```powershell
-cd 'C:\LIFE\IPAD BLTH'
+# Run from the repository root:
 dotnet build companion\WindowsForeground\WindowsForeground.csproj -c Release
 dotnet run --project companion\WindowsForeground\WindowsForeground.csproj -c Release   # optional [port], default 8443
 dotnet run --project companion\WindowsForeground\WindowsForeground.csproj -c Release -- --bind-ip 192.168.1.25
@@ -114,17 +114,18 @@ back to the shipped defaults.
 
 ## Limitations / not yet done
 
-* **The iPad side exists in source but has never been compiled.**
+* **The iPad side is CI-built, not yet physically verified.**
   `BTRemote/WindowsForeground.swift` implements the matching client: it reads the
   host/port/fingerprint from Settings, opens `wss://<private-IPv4>:<port>`, pins
   the helper's self-signed certificate by SHA-256 fingerprint, sends
   `{"type":"pair","code":...}` first, stores the returned 32-byte secret in the
   iOS Keychain, reconnects later with `{"type":"reconnect","secret":...}`, and
   falls back to the generic §7.1 layout on any disconnect, error or unknown
-  identity. There is no Xcode/swift on this Windows machine, so that code is
-  unbuilt and untested; the iOS build must be confirmed by the macOS GitHub
-  Actions job and the behaviour by the owner's §9 item 10 hardware session.
-  Do not report §7.2 as complete on the strength of this helper alone.
+  identity. Local Linux/Windows dev hosts have no Xcode/`swiftc`, so the iOS
+  client is compiled by the macOS GitHub Actions job (CI-built since run
+  `36372951698` through `47316052552`), while hardware behaviour remains
+  pending the owner's §9 item 10 physical session.
+  Do not report §7.2 as physically verified on the strength of CI or this helper alone.
 * **Trust model is TOFU + shared secret**, not a CA: the certificate is
   self-signed precisely so it can be pinned; nothing verifies it in the field.
 * **At-rest protection scope.** DPAPI protects the persisted certificate and
