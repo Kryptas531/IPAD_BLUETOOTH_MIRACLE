@@ -73,6 +73,8 @@ Git state and `SPEC.md` are the canonical source of truth; temporary provider-sp
 
 > Единый стандарт работы с git-репозиториями на `jarvis-v2`, `asus` и `huawei`.
 
+**Исключение из общих шагов 1 и 7: только kso-k2 (Shine), до отмены владельцем.** Все обращения к GitLab, включая чтение и синхронизацию, выполняются только через `huawei-corp`. Правки, проверки и коммиты — на Jarvis; вход в GitLab на Jarvis не требуется. На Huawei: `git fetch ssh://jarvis/home/agent/repos/<repo> <branch>`, затем push `FETCH_HEAD` в feature-ветку и MR к проверенной базе. Сверить SHA коммита, удалённой ветки и головы MR.
+
 1. **Перед началом работы**
    - Выполни `git fetch --all --prune` и `git pull --rebase` на дефолтной ветке (`main` / `master`).
    - Никогда не начинай изменения на устаревшем (stale) дереве или при расхождении с `origin`.
