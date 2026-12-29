@@ -620,6 +620,30 @@ struct GamepadTests {
         )
         expectEqual(HIDProfile.reportMapData.count, 239 + 64, "the report map is 303 bytes in total")
 
+        // MARK: shared-characteristic subscription accounting
+        let reportUUID = "2A4D"
+        let bootKeyboardUUID = "2A22"
+        let host = UUID()
+        let otherHost = UUID()
+        var subscriptions = HIDSubscriptionLedger<String>()
+        subscriptions.subscribe(host, reportUUID, report: 2)
+        subscriptions.subscribe(host, reportUUID, report: 7)
+        subscriptions.subscribe(host, reportUUID, report: 7) // duplicate callback is idempotent
+        subscriptions.subscribe(otherHost, reportUUID, report: 7)
+        subscriptions.unsubscribe(host, reportUUID, report: 2)
+        expectEqual(subscriptions.uuids(for: host), [reportUUID], "keyboard unsubscribe keeps shared-UUID gamepad")
+        expect(subscriptions.contains(host, reportUUID, report: 7), "gamepad still has a recipient")
+        expect(!subscriptions.contains(host, reportUUID, report: 2), "keyboard subscription was removed")
+        subscriptions.subscribe(host, reportUUID, report: 2)
+        subscriptions.unsubscribe(host, reportUUID, report: 7)
+        expect(subscriptions.contains(host, reportUUID, report: 2), "gamepad unsubscribe keeps keyboard")
+        expect(subscriptions.contains(otherHost, reportUUID, report: 7), "other host's subscriptions are untouched")
+        subscriptions.subscribe(host, bootKeyboardUUID, report: nil)
+        subscriptions.unsubscribe(host, reportUUID, report: 2)
+        expectEqual(subscriptions.uuids(for: host), [bootKeyboardUUID], "boot keyboard has independent identity")
+        subscriptions.unsubscribe(host, bootKeyboardUUID, report: nil)
+        expect(subscriptions.uuids(for: host).isEmpty, "only last unsubscribe drops the host")
+
         // MARK: independent WF2 touch state, steering, recovery, and neutralization (§5.3)
 
         let wfLayout = WF2Layout(size: CGSize(width: 1000, height: 600))

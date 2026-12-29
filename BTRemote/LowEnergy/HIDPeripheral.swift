@@ -20,11 +20,13 @@ final class HIDPeripheral: NSObject, ObservableObject {
     /// UUID and is only distinguished by its Report Reference descriptor, so the racing
     /// destination is tracked on its own.
     @Published private(set) var gamepadSubscribedCentrals: Set<UUID> = []
+    @Published private(set) var keyboardSubscribedCentrals: Set<UUID> = []
     @Published private(set) var keyboardLEDs: KeyboardLEDs = []
     @Published private(set) var lastError: String?
     @Published private(set) var batteryLevel: UInt8 = 100
     let performanceMetrics = PerformanceMetrics()
 
+    private var subscriptions = HIDSubscriptionLedger<CBUUID>()
     private var centralObjects: [UUID: CBCentral] = [:]
 
     var advertiseLocalName: String = UserDefaults.standard.string(forKey: AppSettings.advertisedNameKey) ?? L10n.Bluetooth.advertisedName
@@ -107,6 +109,8 @@ final class HIDPeripheral: NSObject, ObservableObject {
         // SPEC §5.2 F/L: after a radio reset the gamepad starts from neutral again, and a
         // host has to subscribe again before any racing state may be sent to it.
         gamepadSubscribedCentrals.removeAll()
+        keyboardSubscribedCentrals.removeAll()
+        subscriptions = HIDSubscriptionLedger()
         cachedReports[ReportID.gamepad.rawValue] = GamepadReport.zero.data
         pendingMouseDX = 0
         pendingMouseDY = 0
@@ -634,14 +638,20 @@ extension HIDPeripheral: @preconcurrency CBPeripheralManagerDelegate {
         _trackInteraction(from: central)
         peripheral.setDesiredConnectionLatency(.low, for: central)
         _trace("requested low connection latency for \(central.identifier)")
-        subscribedCentrals[central.identifier, default: []].insert(characteristic.uuid)
+        let host = central.identifier
+        let report = reportID(forCharacteristic: characteristic)
+        subscriptions.subscribe(host, characteristic.uuid, report: report)
+        subscribedCentrals[host] = subscriptions.uuids(for: host)
+        if report == ReportID.keyboard.rawValue || characteristic.uuid == HIDProfile.bootKeyboardInputReport {
+            keyboardSubscribedCentrals.insert(host)
+        }
         _trace("subscribe: \(central.identifier) -> \(characteristic.uuid)")
         // SPEC §5.2 L: track the gamepad subscription by report ID, which is the only
         // thing that distinguishes the gamepad characteristic from keyboard/mouse.
-        if reportID(forCharacteristic: characteristic) == ReportID.gamepad.rawValue {
+        if report == ReportID.gamepad.rawValue {
             gamepadSubscribedCentrals.insert(central.identifier)
         }
-        if let id = reportID(forCharacteristic: characteristic),
+        if let id = report,
            let cached = cachedReports[id],
            let char = charsByReportID[id]
         {
@@ -671,17 +681,27 @@ extension HIDPeripheral: @preconcurrency CBPeripheralManagerDelegate {
         didUnsubscribeFrom characteristic: CBCharacteristic
     ) {
         _trace("unsubscribe: \(central.identifier) <- \(characteristic.uuid)")
+        let host = central.identifier
+        let report = reportID(forCharacteristic: characteristic)
         // SPEC §5.2 L: a host that stops subscribing to the gamepad must not be left
         // holding a stick, pedal or button: drop the pending state and re-seed neutral.
         // CoreBluetooth gives the peripheral role no disconnect callback at all, so this
         // unsubscribe and `_resetForRestart` are the only real link-loss signals there are.
-        if reportID(forCharacteristic: characteristic) == ReportID.gamepad.rawValue {
+        if report == ReportID.gamepad.rawValue {
             gamepadSubscribedCentrals.remove(central.identifier)
             pendingGamepad = GamepadPendingState()
             cachedReports[ReportID.gamepad.rawValue] = GamepadReport.zero.data
         }
-        guard var chars = subscribedCentrals[central.identifier] else { return }
-        chars.remove(characteristic.uuid)
+        guard subscriptions.contains(host, characteristic.uuid, report: report) else { return }
+        subscriptions.unsubscribe(host, characteristic.uuid, report: report)
+        if report == ReportID.keyboard.rawValue || characteristic.uuid == HIDProfile.bootKeyboardInputReport {
+            if !subscriptions.contains(host, HIDProfile.report, report: ReportID.keyboard.rawValue),
+               !subscriptions.contains(host, HIDProfile.bootKeyboardInputReport, report: nil)
+            {
+                keyboardSubscribedCentrals.remove(host)
+            }
+        }
+        let chars = subscriptions.uuids(for: host)
         if chars.isEmpty {
             subscribedCentrals.removeValue(forKey: central.identifier)
             centralObjects.removeValue(forKey: central.identifier)

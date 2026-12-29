@@ -276,3 +276,36 @@ struct GamepadPendingState: Sendable, Equatable {
         return take()
     }
 }
+
+
+// A Report characteristic UUID is shared by several independent HID subscriptions.
+struct HIDSubscriptionLedger<Characteristic: Hashable> {
+    private enum Identity: Hashable {
+        case report(UInt8)
+        case characteristic(Characteristic)
+
+        init(_ characteristic: Characteristic, report: UInt8?) {
+            self = report.map(Self.report) ?? .characteristic(characteristic)
+        }
+    }
+
+    private var byHost: [UUID: [Identity: Characteristic]] = [:]
+
+    mutating func subscribe(_ host: UUID, _ uuid: Characteristic, report: UInt8?) {
+        byHost[host, default: [:]][Identity(uuid, report: report)] = uuid
+    }
+
+    mutating func unsubscribe(_ host: UUID, _ uuid: Characteristic, report: UInt8?) {
+        byHost[host]?.removeValue(forKey: Identity(uuid, report: report))
+        if byHost[host]?.isEmpty == true { byHost.removeValue(forKey: host) }
+    }
+
+    func uuids(for host: UUID) -> Set<Characteristic> {
+        guard let subscriptions = byHost[host] else { return [] }
+        return Set(subscriptions.values)
+    }
+
+    func contains(_ host: UUID, _ uuid: Characteristic, report: UInt8?) -> Bool {
+        byHost[host]?[Identity(uuid, report: report)] != nil
+    }
+}
