@@ -232,7 +232,7 @@ struct RacingSourceState: Sendable {
             var angle = 0
             var gear = WF2Gear.neutral
             var limit = 120
-            var paddles: [Keycode] = []
+            var holdingRecovery = false
         }
 
         /// Fractional mouse counts left over from the previous sample. A 10 ms
@@ -349,12 +349,7 @@ struct RacingSourceState: Sendable {
         }
 
         func beginWF2Touch(_ id: UUID, in region: WF2Region, level: UInt8) {
-            guard isWF2Active else { return }
-            switch region {
-            case .gear, .down, .up:
-                guard wf2HasKeyboard else { return }
-            default: break
-            }
+            guard isWF2Active, wf2Route.accepts(region, hasKeyboard: wf2HasKeyboard) else { return }
             let deadline = wf2.begin(id, in: region, level: level, now: ProcessInfo.processInfo.systemUptime)
             publishWF2()
             guard let deadline else { return }
@@ -384,10 +379,10 @@ struct RacingSourceState: Sendable {
             publishWF2()
         }
 
-        func endWF2Touch(_ id: UUID) {
-            guard isWF2Active else { return }
-            if wf2.recoveryDeadline(for: id) != nil { cancelWF2Recovery() }
-            wf2.end(id)
+        func endWF2Touches(_ ids: [UUID]) {
+            guard isWF2Active, !ids.isEmpty else { return }
+            if ids.contains(where: { wf2.recoveryDeadline(for: $0) != nil }) { cancelWF2Recovery() }
+            wf2.end(ids)
             publishWF2()
         }
 
@@ -421,7 +416,7 @@ struct RacingSourceState: Sendable {
             }
             let display = WF2Display(
                 held: report, angle: Int(wf2.angle.rounded()), gear: wf2.gear, limit: wf2.limit,
-                paddles: wf2.keyboardReport(for: .analog).keys
+                holdingRecovery: wf2.holdingRecovery
             )
             if wf2Display != display { wf2Display = display }
         }

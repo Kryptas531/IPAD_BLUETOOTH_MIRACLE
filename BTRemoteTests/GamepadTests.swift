@@ -179,13 +179,12 @@ struct GamepadTests {
             [0x01, 0x81, 0x00, 0x7F, 0x00, 0xFF, 0xFF],
             "out-of-range field values are clamped before they are sent"
         )
-        // SPEC §5.2 C: buttons 1–3 occupy the three defined ability bits; bits 3–7 are
-        // reserved and always 0, so a malformed/future rawValue must not leak them.
+        // SPEC §5.3: six one-bit buttons are defined; padding bits 6–7 are always clear.
         expectEqual(
             Array(GamepadReport(buttons: GamepadButtons(rawValue: 0xFF), lx: -127, ly: 0,
                                 rx: 127, ry: 0, lt: 255, rt: 128).data),
-            [0x07, 0x81, 0x00, 0x7F, 0x00, 0xFF, 0x80],
-            "a rawValue with reserved bits set still sends only bits 0–2"
+            [0x3F, 0x81, 0x00, 0x7F, 0x00, 0xFF, 0x80],
+            "a rawValue with padding bits set still sends only bits 0–5"
         )
 
         // MARK: absolute steering mapping (SPEC §5.2 H)
@@ -607,8 +606,8 @@ struct GamepadTests {
             "every existing report-map byte is unchanged (append-only)"
         )
         let gamepadBlock: [UInt8] = [
-            0x05, 0x01, 0x09, 0x04, 0xA1, 0x01, 0x85, 0x07, 0x05, 0x09, 0x19, 0x01, 0x29, 0x03,
-            0x75, 0x01, 0x95, 0x03, 0x15, 0x00, 0x25, 0x01, 0x81, 0x02, 0x75, 0x05, 0x95, 0x01,
+            0x05, 0x01, 0x09, 0x04, 0xA1, 0x01, 0x85, 0x07, 0x05, 0x09, 0x19, 0x01, 0x29, 0x06,
+            0x75, 0x01, 0x95, 0x06, 0x15, 0x00, 0x25, 0x01, 0x81, 0x02, 0x75, 0x02, 0x95, 0x01,
             0x81, 0x03, 0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x09, 0x33, 0x09, 0x34, 0x75, 0x08,
             0x95, 0x04, 0x15, 0x81, 0x25, 0x7F, 0x81, 0x02, 0x09, 0x32, 0x09, 0x35, 0x95, 0x02,
             0x15, 0x00, 0x26, 0xFF, 0x00, 0x81, 0x02, 0xC0,
@@ -616,7 +615,7 @@ struct GamepadTests {
         expectEqual(
             Array(HIDProfile.reportMapData.suffix(64)),
             gamepadBlock,
-            "the appended gamepad block is byte-exact (Generic Desktop Game Pad, buttons, signed axes, unsigned triggers)"
+            "the gamepad block is byte-exact (Game Pad, six buttons, two padding bits, unchanged axes)"
         )
         expectEqual(HIDProfile.reportMapData.count, 239 + 64, "the report map is 303 bytes in total")
 
@@ -663,6 +662,20 @@ struct GamepadTests {
         }
         expectEqual(wfLayout.region(at: center(wfLayout.recovery)), .recovery, "WF2 RESET is a separate target")
         expectEqual(wfLayout.region(at: center(wfLayout.recenter)), nil, "WF2 RECENTER is not a raw HID target")
+        for size in [size, CGSize(width: 1194, height: 834), CGSize(width: 844, height: 390)] {
+            for shifter in WF2Shifter.allCases {
+                let layout = WF2Layout(size: size, shifter: shifter)
+                let rear = layout.rearView
+                expectEqual(layout.region(at: center(rear)), .rearView, "A has its own target in both layouts")
+                expectEqual(layout.region(at: center(layout.handbrake)), .handbrake, "B stays on the handbrake")
+                expect(CGRect(origin: .zero, size: size).contains(rear), "A is on screen")
+                let existing = [layout.leftTop, layout.rightTop, layout.leftStrip, layout.handbrake,
+                                layout.brake, layout.throttle, layout.recovery, layout.recenter]
+                expect(existing.allSatisfy { !rear.intersects($0) }, "A does not overlap existing targets")
+                let gap = CGPoint(x: (layout.handbrake.maxX + rear.minX) / 2, y: rear.midY)
+                expectEqual(layout.region(at: gap), nil, "A and B have separate hit targets")
+            }
+        }
         expectEqual(wfLayout.pedalLevel(at: 500 * wfLayout.scaleY), 255, "above the pedal scale is clamped to 100%")
         expectEqual(wfLayout.pedalLevel(at: 549 * wfLayout.scaleY), 255, "pedal top is 100%")
         expectEqual(wfLayout.pedalLevel(at: 659.5 * wfLayout.scaleY), 128, "pedal midpoint is 50%")
@@ -679,6 +692,54 @@ struct GamepadTests {
         let serviceDown = WF2Link(service: false, hosts: [host], gamepads: [host], keyboards: [host])
         expect(!serviceDown.canDrive(.analog) && !serviceDown.canDrive(.keyboard), "service loss gates both paths")
 
+        let gamepadOnly = WF2Link(service: true, hosts: [host], gamepads: [host], keyboards: [])
+        let hasKeyboard = gamepadOnly.canSendKeys(.analog)
+        expect(gamepadOnly.canDrive(.analog) && !hasKeyboard, "gamepad-only is a valid Analog link")
+        for region in [WF2Region.down, .up, .rearView] {
+            expect(WF2Route.analog.accepts(region, hasKeyboard: hasKeyboard), "Analog controls need no keyboard")
+        }
+        expect(!WF2Route.analog.accepts(.gear(.first), hasKeyboard: hasKeyboard), "only H gear needs both paths")
+        expect(WF2Route.analog.accepts(.gear(.first), hasKeyboard: true), "mixed Analog accepts the H gear")
+        expect(WF2Route.keyboard.accepts(.down, hasKeyboard: true) &&
+               WF2Route.keyboard.accepts(.up, hasKeyboard: true), "Digital still accepts both paddles")
+        expect(!WF2Route.keyboard.accepts(.rearView, hasKeyboard: true), "Digital rejects A even with keyboard")
+
+        // Use one full six-button chord to verify the wire bits and one batch end while axes stay live.
+        var chord = WF2Input()
+        let axes = UUID()
+        _ = chord.begin(axes, in: .throttle, level: 173, now: 0)
+        chord.updateSteering(quaternion(0, 0, 1, degrees: 0))
+        chord.updateSteering(quaternion(0, 0, 1, degrees: -30))
+        let mapping: [(WF2Region, UInt8)] = [(.handbrake, 1), (.recovery, 2), (.clutch, 4),
+                                             (.rearView, 8), (.down, 16), (.up, 32)]
+        var chordTouches: [UUID] = []
+        var expectedBits: UInt8 = 0
+        for (region, bit) in mapping {
+            let id = UUID()
+            let prior = chord.report
+            let deadline = chord.begin(id, in: region, now: 0)
+            if let deadline { chord.advanceRecovery(id, now: deadline) }
+            expectedBits |= bit
+            expectEqual(Array(chord.report.data), [expectedBits, 32, 0, 0, 0, 0, 173],
+                        "each WF2 control adds exactly its own bit and preserves axes")
+            expectEqual(chord.keyboardReport(for: .analog), .zero, "Analog buttons send no parallel keys")
+            _ = chord.begin(id, in: .brake, level: 255, now: 1)
+            expectEqual(chord.report.buttons.rawValue, prior.buttons.rawValue | bit, "same touch cannot press twice")
+            chordTouches.append(id)
+        }
+        chord.move(chordTouches[3], to: .throttle, level: 255)
+        expectEqual(chord.report, GamepadReport(buttons: GamepadButtons(rawValue: 0x3F), lx: 32, rt: 173),
+                    "rear-view touch never becomes a pedal touch")
+        chord.end(chordTouches)
+        expectEqual(chord.report, GamepadReport(lx: 32, rt: 173), "simultaneous release clears all six bits, not axes")
+        expect(!chord.holdingRecovery, "simultaneous cancellation clears RESET feedback")
+        chord.end(chordTouches)
+        expectEqual(chord.report, GamepadReport(lx: 32, rt: 173), "duplicate release leaves the report unchanged")
+        expectEqual(chord.keyboardReport(for: .analog), .zero, "no parallel release keys")
+        var rearOnly = WF2Input()
+        _ = rearOnly.begin(UUID(), in: .rearView, now: 0)
+        expectEqual(rearOnly.keyboardReport(for: .keyboard), .zero, "rear view cannot generate keyboard A")
+
         var wf2 = WF2Input()
         let wfBrake = UUID()
         let wfThrottle = UUID()
@@ -691,20 +752,22 @@ struct GamepadTests {
         _ = wf2.begin(wfClutch, in: .clutch, now: 0)
         _ = wf2.begin(wfDown, in: .down, now: 0)
         _ = wf2.begin(wfUp, in: .up, now: 0)
-        expectEqual(wf2.report, GamepadReport(buttons: .x, lt: 64, rt: 183), "pedals and clutch coexist in native report")
-        expectEqual(wf2.keyboardReport(for: .analog).keys, [.q, .e], "paddles coexist in a separate report")
+        expectEqual(wf2.report, GamepadReport(buttons: [.x, .wf2ShiftDown, .wf2ShiftUp], lt: 64, rt: 183),
+                    "pedals, clutch and both paddles coexist in the Analog report")
+        expectEqual(wf2.keyboardReport(for: .analog), .zero, "Analog paddles never duplicate shifts via Q/E")
         expectEqual(wf2.keyboardReport(for: .keyboard).keys, [.q, .e, .s, .w, .c], "fallback holds both pedals and clutch")
         wf2.move(wfBrake, to: .throttle, level: 63)
         wf2.move(wfThrottle, to: .handbrake, level: 255)
-        expectEqual(wf2.report, GamepadReport(buttons: .x, lt: 63, rt: 255),
+        expectEqual(wf2.report, GamepadReport(buttons: [.x, .wf2ShiftDown, .wf2ShiftUp], lt: 63, rt: 255),
                     "moving across targets does not change touch ownership")
         expectEqual(wf2.keyboardReport(for: .keyboard).keys, [.q, .e, .w, .c], "digital pedal threshold has no early press")
         _ = wf2.begin(wfStrip, in: .handbrake, now: 0)
-        expectEqual(wf2.report, GamepadReport(buttons: [.x, .a], lt: 63, rt: 255), "independent handbrake overlays pedals")
-        wf2.end(wfThrottle)
-        wf2.end(wfDown)
-        expectEqual(wf2.report, GamepadReport(buttons: [.x, .a], lt: 63), "only throttle releases")
-        expectEqual(wf2.keyboardReport(for: .analog).keys, [.e], "only downshift releases")
+        expectEqual(wf2.report, GamepadReport(buttons: [.x, .a, .wf2ShiftDown, .wf2ShiftUp], lt: 63, rt: 255),
+                    "independent handbrake overlays pedals and paddles")
+        wf2.end([wfThrottle, wfDown])
+        expectEqual(wf2.report, GamepadReport(buttons: [.x, .a, .wf2ShiftUp], lt: 63),
+                    "throttle and downshift release together without clearing other controls")
+        expectEqual(wf2.keyboardReport(for: .keyboard).keys, [.e, .space, .c], "only Digital keeps an E hold")
         wf2.end(wfUp)
         wf2.move(wfStrip, to: .throttle, level: 200)
         expect(wf2.report.rt == 0 && wf2.report.buttons.contains(.a), "handbrake never asserts throttle")
@@ -765,6 +828,7 @@ struct GamepadTests {
         let otherReset = UUID()
         let wfDeadline = wf2.begin(wfReset, in: .recovery, now: 10)
         expectClose(wfDeadline ?? 0, 10.7, 1e-12, "WF2 reset deadline is 700 ms")
+        expect(wf2.holdingRecovery, "RESET signals the hold immediately without asserting the button")
         expectEqual(wf2.begin(otherReset, in: .recovery, now: 10), nil, "only one RESET owner")
         wf2.advanceRecovery(wfReset, now: 10.699)
         expect(!wf2.report.buttons.contains(.b), "RESET cannot fire before 700 ms")

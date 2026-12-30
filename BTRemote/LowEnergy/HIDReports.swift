@@ -186,8 +186,7 @@ extension ConsumerReport {
 /// buttons can be asserted at the same time (SPEC §5.2 C).
 ///
 /// Field order and widths match the appended gamepad block of
-/// `HIDProfile.reportMapData`: `buttons` (bit0 A, bit1 B, bit2 X, bit3–bit7
-/// reserved) + four signed axis bytes + two unsigned trigger bytes = exactly
+/// `HIDProfile.reportMapData`: `buttons` (six one-bit buttons, bits 6–7 padding) + four signed axis bytes + two unsigned trigger bytes = exactly
 /// 7 bytes, byte-aligned.
 ///
 /// `data` carries NO leading Report ID byte: every HOGP path sends the bare report
@@ -213,9 +212,8 @@ struct GamepadReport: Sendable, Equatable {
 
     var data: Data {
         Data([
-            // SPEC §5.2 C: only the three defined ability bits go on the wire; a
-            // malformed/future rawValue must never leak the reserved bits 3–7.
-            buttons.rawValue & 0x07,
+            // SPEC §5.2 C / §5.3: padding bits 6–7 must never go on the wire.
+            buttons.rawValue & 0x3F,
             UInt8(bitPattern: Self.clampSigned(lx)),
             UInt8(bitPattern: Self.clampSigned(ly)),
             UInt8(bitPattern: Self.clampSigned(rx)),
@@ -233,14 +231,20 @@ struct GamepadReport: Sendable, Equatable {
     }
 }
 
-/// Ability buttons, one bit each (SPEC §5.2 J). bit0 = A, bit1 = B, bit2 = X;
-/// bit3–bit7 are reserved and are always sent 0 (`GamepadReport.data` masks them off,
-/// so even `GamepadButtons(rawValue: 0xFF)` cannot put a reserved bit on the wire).
+/// Gamepad button usages 1–6, one bit each (SPEC §5.2 J / §5.3).
+/// Screamer keeps its ability names for usages 1–3; WF2 has its own on-screen labels.
 struct GamepadButtons: OptionSet, Sendable, Equatable {
     let rawValue: UInt8
     static let a = GamepadButtons(rawValue: 1 << 0)
     static let b = GamepadButtons(rawValue: 1 << 1)
     static let x = GamepadButtons(rawValue: 1 << 2)
+
+    static let wf2Handbrake = a
+    static let wf2Reset = b
+    static let wf2Clutch = x
+    static let wf2RearView = GamepadButtons(rawValue: 1 << 3)
+    static let wf2ShiftDown = GamepadButtons(rawValue: 1 << 4)
+    static let wf2ShiftUp = GamepadButtons(rawValue: 1 << 5)
 }
 
 /// Which analog trigger a control drives: brake → LT, gas → RT (SPEC §5.2 J).

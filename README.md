@@ -49,9 +49,12 @@ Menu releases the controls, shows both HID subscriptions, and lets you explicitl
 
 1. **Windows first:** Run `joy.cpl` → select the iPad joystick → **Properties / Test**.
    In Analog mode, check left/right steering, gradual travel and simultaneous brake/throttle,
-   and that handbrake, reset and clutch light distinct buttons. A green gamepad status means
-   subscription, not that Windows or WF2 processed a report. If no controller is listed,
-   check the pairing and gamepad subscription; a keyboard-only pairing is not Analog.
+   and check all six buttons below. Hold and release buttons together with the pedals. A green
+   gamepad status means subscription, not that Windows or WF2 processed a report. If no controller
+   is listed, check pairing and the gamepad subscription; a keyboard-only pairing is not Analog.
+   **If Windows still shows only three buttons after updating**, it may have cached the old HID
+   map. Remove the paired BTRemote device in Windows Bluetooth settings, pair it again, and
+   recheck `joy.cpl` before binding.
 2. **WF2 → Controls:** select the iPad controller for Analog axes/buttons if the title shows it.
    Clear conflicting bindings as appropriate and capture each by operating just that control:
 
@@ -59,14 +62,17 @@ Menu releases the controls, shows both HID subscriptions, and lets you explicitl
    | --- | --- | --- |
    | Steer left/right | X / LX, signed | A / D (at 12% steering) |
    | Brake / throttle | Z / LT and Rz / RT, independent | S / W (at 25% pedal) |
-   | Handbrake / reset / clutch | HID buttons 1 / 2 / 3, respectively | Space / R / C |
-   | Shift down / up | Q / E via keyboard | Q / E |
+   | Handbrake (B) / RESET / clutch | HID buttons 1 / 2 / 3, respectively | Space / R / C |
+   | Rear view (A), both layouts | HID button 4 | Disabled (no key) |
+   | Paddles: shift down (X −) / up (Y +) | HID buttons 5 / 6; no parallel Q / E | Q / E |
    | Direct gears 1–6 / reverse | 1–6 / V via keyboard, held at the detent | Same |
    | Neutral | Clears the held gear; also sends N while touched if Neutral can be bound | Same |
 
    These are transmitted inputs, **not verified WF2 defaults**. Windows may use different
    axis labels; identify each by moving only that control. Hold RESET for 0.7 s to bind it.
-   If direct gear actions aren't exposed, use Paddles. With Keyboard mode, verify key presses
+   Paddles in Analog work without a keyboard subscription. H-Pattern gears still need a
+   keyboard subscription on the same host. If direct gear actions aren't exposed, use Paddles.
+   With Keyboard mode, verify key presses
    and releases in a key tester before binding; then check that the game recognizes multiple
    keys together. It is digital even though the on-screen control levels remain analog.
 3. **In-game or streamed:** verify with the game focused and any remote-play client in the

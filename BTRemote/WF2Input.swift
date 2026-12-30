@@ -8,6 +8,15 @@ enum WF2Shifter: String, CaseIterable {
 enum WF2Route: String {
     case analog = "Analog"
     case keyboard = "Keyboard (digital)"
+
+    func accepts(_ region: WF2Region, hasKeyboard: Bool) -> Bool {
+        switch region {
+        case .rearView: self == .analog
+        case .down, .up: self == .analog || hasKeyboard
+        case .gear: hasKeyboard
+        default: true
+        }
+    }
 }
 
 enum WF2Gear: String, CaseIterable {
@@ -29,7 +38,7 @@ enum WF2Gear: String, CaseIterable {
 }
 
 enum WF2Region: Equatable {
-    case brake, throttle, handbrake, clutch, recovery, down, up
+    case brake, throttle, handbrake, clutch, recovery, rearView, down, up
     case gear(WF2Gear)
 }
 
@@ -66,7 +75,8 @@ struct WF2Layout: Equatable {
     var leftTop: CGRect { rect(20, 84, 350, 193) }
     var rightTop: CGRect { rect(830, 84, 350, 193) }
     var leftStrip: CGRect { rect(20, 293, 350, 102) }
-    var handbrake: CGRect { rect(830, 293, 350, 102) }
+    var handbrake: CGRect { rect(830, 293, 230, 102) }
+    var rearView: CGRect { rect(1074, 293, 106, 102) }
     var brake: CGRect { rect(20, 411, 350, 402) }
     var throttle: CGRect { rect(830, 411, 350, 402) }
     var recovery: CGRect { rect(607, 747, 207, 66) }
@@ -89,6 +99,7 @@ struct WF2Layout: Equatable {
         if brake.contains(point) { return .brake }
         if throttle.contains(point) { return .throttle }
         if handbrake.contains(point) { return .handbrake }
+        if rearView.contains(point) { return .rearView }
         if recovery.contains(point) { return .recovery }
         switch shifter {
         case .paddles:
@@ -128,6 +139,7 @@ struct WF2Input {
     private(set) var limit = 120
     private(set) var gear = WF2Gear.neutral
     var angle: Double { max(-Double(limit), min(Double(limit), physicalAngle)) }
+    var holdingRecovery: Bool { recovery != nil }
 
     var report: GamepadReport {
         var report = GamepadReport(lx: Int8((angle / Double(limit) * 127).rounded()))
@@ -135,12 +147,15 @@ struct WF2Input {
             switch hold.region {
             case .brake: report.lt = max(report.lt, hold.level)
             case .throttle: report.rt = max(report.rt, hold.level)
-            case .handbrake: report.buttons.insert(.a)
-            case .clutch: report.buttons.insert(.x)
+            case .handbrake: report.buttons.insert(.wf2Handbrake)
+            case .clutch: report.buttons.insert(.wf2Clutch)
+            case .rearView: report.buttons.insert(.wf2RearView)
+            case .down: report.buttons.insert(.wf2ShiftDown)
+            case .up: report.buttons.insert(.wf2ShiftUp)
             default: break
             }
         }
-        if recovery?.fired == true { report.buttons.insert(.b) }
+        if recovery?.fired == true { report.buttons.insert(.wf2Reset) }
         return report
     }
 
@@ -148,18 +163,17 @@ struct WF2Input {
         func holding(_ region: WF2Region) -> Bool { holds.values.contains { $0.region == region } }
         var keys: [Keycode] = []
         if gear != .neutral || holding(.gear(.neutral)) { keys.append(gear.key) }
-        if holding(.down) { keys.append(.q) }
-        if holding(.up) { keys.append(.e) }
-
         if route == .keyboard {
             let gamepad = report
+            if gamepad.buttons.contains(.wf2ShiftDown) { keys.append(.q) }
+            if gamepad.buttons.contains(.wf2ShiftUp) { keys.append(.e) }
             if angle <= -0.12 * Double(limit) { keys.append(.a) }
             if angle >= 0.12 * Double(limit) { keys.append(.d) }
             if gamepad.lt >= 64 { keys.append(.s) }
             if gamepad.rt >= 64 { keys.append(.w) }
-            if gamepad.buttons.contains(.a) { keys.append(.space) }
-            if gamepad.buttons.contains(.x) { keys.append(.c) }
-            if gamepad.buttons.contains(.b) { keys.append(.r) }
+            if gamepad.buttons.contains(.wf2Handbrake) { keys.append(.space) }
+            if gamepad.buttons.contains(.wf2Clutch) { keys.append(.c) }
+            if gamepad.buttons.contains(.wf2Reset) { keys.append(.r) }
         }
         return KeyboardReport(keys: Array(keys.prefix(6)))
     }
@@ -187,6 +201,11 @@ struct WF2Input {
     mutating func end(_ id: UUID) {
         holds.removeValue(forKey: id)
         if recovery?.id == id { recovery = nil }
+    }
+
+    /// Apply one UIKit end/cancel batch before publishing its resulting state.
+    mutating func end(_ ids: [UUID]) {
+        for id in ids { end(id) }
     }
 
     func recoveryDeadline(for id: UUID) -> TimeInterval? {

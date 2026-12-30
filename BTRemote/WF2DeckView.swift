@@ -127,16 +127,24 @@
             wheel(l)
             pedal(brake: true, l).wf2Placed(l.brake)
             pedal(brake: false, l).wf2Placed(l.throttle)
-            holdPlate("Handbrake", tint: WF2Color.amber, fill: WF2Color.warmPlate,
-                      held: state.held.buttons.contains(.a), l).wf2Placed(l.handbrake)
+            holdPlate("Handbrake", hint: "B / HOLD", tint: WF2Color.amber, fill: WF2Color.warmPlate,
+                      held: state.held.buttons.contains(.wf2Handbrake), l).wf2Placed(l.handbrake)
+            let rearEnabled = route == .analog && link.canDrive(route)
+            let rearHeld = state.held.buttons.contains(.wf2RearView)
+            controlPlate("A", hint: "REAR VIEW", tint: rearHeld ? WF2Color.background : WF2Color.ice,
+                         fill: rearHeld ? WF2Color.ice : WF2Color.coldPlate, l)
+                .foregroundStyle(rearHeld ? WF2Color.background : WF2Color.text)
+                .opacity(rearEnabled ? 1 : 0.4)
+                .accessibilityLabel(rearEnabled ? "A, rear view" : "A, rear view unavailable")
+                .wf2Placed(l.rearView)
             if shifter == .paddles {
                 paddle(up: false, l).wf2Placed(l.leftTop)
                 paddle(up: true, l).wf2Placed(l.rightTop)
                 holdPlate("Clutch", tint: WF2Color.ice, fill: WF2Color.coldPlate,
-                          held: state.held.buttons.contains(.x), l).wf2Placed(l.leftStrip)
+                          held: state.held.buttons.contains(.wf2Clutch), l).wf2Placed(l.leftStrip)
             } else {
                 ZStack(alignment: .topLeading) {
-                    plate(state.held.buttons.contains(.x) ? WF2Color.coldPlate : WF2Color.plate, scale: l.scale)
+                    plate(state.held.buttons.contains(.wf2Clutch) ? WF2Color.coldPlate : WF2Color.plate, scale: l.scale)
                     VStack(spacing: 9 * l.scale) {
                         Text("Clutch").font(.system(size: 49 * l.scale, weight: .bold))
                         Text("HOLD TO DISENGAGE")
@@ -150,9 +158,18 @@
                 .wf2Placed(l.leftTop)
                 hGate(l)
             }
-            let held = state.held.buttons.contains(.b)
-            controlPlate("RESET", hint: "HOLD 0.7 s", tint: WF2Color.amber,
-                         fill: held ? WF2Color.warmPlate : WF2Color.plate, l).wf2Placed(l.recovery)
+            let fired = state.held.buttons.contains(.wf2Reset)
+            controlPlate("RESET", hint: fired ? "ACTIVE" : "HOLD 0.7 s", tint: WF2Color.amber,
+                         fill: state.holdingRecovery ? WF2Color.warmPlate : WF2Color.plate, l)
+                .overlay(alignment: .bottom) {
+                    Capsule().fill(WF2Color.amber)
+                        .frame(height: 3 * l.scale)
+                        .scaleEffect(x: state.holdingRecovery ? 1 : 0, y: 1, anchor: .leading)
+                        .animation(state.holdingRecovery ? .linear(duration: WF2Input.recoveryHold) : nil,
+                                   value: state.holdingRecovery)
+                        .padding(.horizontal, 7 * l.scale)
+                }
+                .wf2Placed(l.recovery)
         }
 
         private func plate(_ fill: Color, edge: Color = WF2Color.edge, scale: CGFloat, corner: CGFloat = 12) -> some View {
@@ -197,7 +214,7 @@
                     .frame(width: 88 * l.scaleX)
                     .padding(.vertical, 15 * l.scaleY).padding(.trailing, 13 * l.scaleX)
                     .frame(maxWidth: .infinity, alignment: .trailing)
-                Text(up ? "02 / SHIFT UP" : "01 / SHIFT DOWN")
+                Text(up ? "Y / SHIFT UP" : "X / SHIFT DOWN")
                     .font(.system(size: 13 * l.scale, weight: .medium)).foregroundStyle(WF2Color.muted)
                     .padding(21 * l.scale)
                 ZStack {
@@ -206,7 +223,8 @@
                         RoundedRectangle(cornerRadius: 3 * l.scale).frame(width: 14 * l.scale, height: 101 * l.scale)
                     }
                 }
-                .foregroundStyle(state.paddles.contains(up ? .e : .q) ? WF2Color.amber : WF2Color.text)
+                .foregroundStyle(state.held.buttons.contains(up ? .wf2ShiftUp : .wf2ShiftDown)
+                    ? WF2Color.amber : WF2Color.text)
                 .frame(maxWidth: .infinity, maxHeight: .infinity).offset(y: 10 * l.scale)
                 stripes(WF2Color.amber, scale: 0.58 * l.scale)
                     .frame(maxHeight: .infinity, alignment: .bottomLeading)
@@ -214,13 +232,15 @@
             }
         }
 
-        private func holdPlate(_ label: String, tint: Color, fill: Color, held: Bool, _ l: WF2Layout) -> some View {
+        private func holdPlate(_ label: String, hint: String = "HOLD", tint: Color, fill: Color,
+                               held: Bool, _ l: WF2Layout) -> some View {
             ZStack {
                 plate(fill, edge: tint.opacity(held ? 1 : 0.45), scale: l.scale, corner: 10)
                 HStack {
                     VStack(alignment: .leading, spacing: 10 * l.scale) {
-                        Text("HOLD").font(.system(size: 13 * l.scale, weight: .medium)).foregroundStyle(tint)
+                        Text(hint).font(.system(size: 13 * l.scale, weight: .medium)).foregroundStyle(tint)
                         Text(label).font(.system(size: 34 * l.scale, weight: .bold))
+                            .lineLimit(1).minimumScaleFactor(0.6)
                             .foregroundStyle(held ? tint : WF2Color.text)
                     }
                     Spacer()
@@ -556,11 +576,11 @@
                     }
                     Text("Gamepad: \(link.gamepads.isEmpty ? "not subscribed" : "subscribed")   •   Keyboard: \(link.keyboards.isEmpty ? "not subscribed" : "subscribed")")
                     if route == .analog {
-                        Text("Bind X / Z / Rz and buttons 1–3 in WF2.\nShifting also needs keyboard bindings.")
+                        Text("Bind X / Z / Rz and buttons 1–6. Paddles use buttons 5/6 without a keyboard.")
                     } else {
-                        Text("Bind A/D steering, S/W brake/throttle, Space handbrake, C clutch, R reset.")
+                        Text("Bind A/D steering, S/W brake/throttle, Space handbrake, C clutch, R reset and Q/E paddles. Rear view is disabled.")
                     }
-                    Text("Bind Q/E for paddles, 1–6 / V for gears, N for optional Neutral.\nSubscription does not confirm a game binding.")
+                    Text("H-Pattern uses keyboard 1–6 / V for gears, N for optional Neutral.\nSubscription does not confirm a game binding.")
                     HStack {
                         Button("Resume", action: resume).tint(WF2Color.green)
                         Button("Exit WF2", action: exit)
@@ -633,10 +653,8 @@
         override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { release(touches) }
 
         private func release(_ touches: Set<UITouch>) {
-            for touch in touches {
-                guard let owned = ids.removeValue(forKey: ObjectIdentifier(touch)) else { continue }
-                gyro?.endWF2Touch(owned.id)
-            }
+            let released = touches.compactMap { ids.removeValue(forKey: ObjectIdentifier($0))?.id }
+            gyro?.endWF2Touches(released)
         }
     }
 #endif

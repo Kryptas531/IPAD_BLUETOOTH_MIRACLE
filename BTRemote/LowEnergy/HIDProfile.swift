@@ -213,13 +213,13 @@ extension HIDProfile {
         0x85, 0x07, //   Report ID (7)
         0x05, 0x09, //   Usage Page (Button)
         0x19, 0x01, //   Usage Min (Button 1)
-        0x29, 0x03, //   Usage Max (Button 3)
+        0x29, 0x06, //   Usage Max (Button 6)
         0x75, 0x01, //   Report Size (1)
-        0x95, 0x03, //   Report Count (3)
+        0x95, 0x06, //   Report Count (6)
         0x15, 0x00, //   Logical Min (0)
         0x25, 0x01, //   Logical Max (1)
-        0x81, 0x02, //   Input (Data,Var,Abs): 3 ability bits
-        0x75, 0x05, //   Report Size (5)
+        0x81, 0x02, //   Input (Data,Var,Abs): 6 buttons
+        0x75, 0x02, //   Report Size (2)
         0x95, 0x01, //   Report Count (1)
         0x81, 0x03, //   Input (Const,Var,Abs): reserved bits, always sent 0
         0x05, 0x01, //   Usage Page (Generic Desktop)
