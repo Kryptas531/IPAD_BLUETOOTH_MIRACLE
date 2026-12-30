@@ -500,14 +500,20 @@ feedback on their own targets; Reset keeps its 700 ms progress feedback.
   for low-end control and Keyboard retains its previous linear scale; each finger belongs
   to its originating target until end/cancel. Outside its scale, clamp to the nearest end.
   Handbrake is an independent hold target; sliding from throttle into that strip is still
-  throttle only. Analog clutch owns one left finger: short inward travel sets 0–100%, and full travel
-  immediately opens the chosen shifter above the clutch. Keep the axis full during a choice.
-  Use the same finger or a second finger to select −/+ or the compact left H gate; a valid lift
-  commits once, and lifting the clutch releases it on a short smooth ramp (cancel is immediate).
-  Analog Paddles also accepts one relative landscape pitch gesture per full-clutch cycle:
-  center at engagement, 3° center band, 12° trigger; tilt does not substitute for steering,
-  and pure steering cannot trigger a shift. A brief momentary button pulse carries a sequential
-  choice. Keyboard remains digital with its existing keys and no pitch shifting.
+  throttle only. Analog clutch owns one left finger: short inward travel sets 0–100%, and the
+  first 100% sample opens the chosen shifter and anchors its gestures. At full in Paddles,
+  relative vertical travel of 24 design points (up +, down −) sends one momentary pulse
+  without lifting or reaching the paddle buttons. The vertical stroke must stay within
+  12 design points horizontally of the full point. Direct paddle selection and lift (same
+  or second finger) remain available. Relative landscape pitch is another way to send that
+  same pulse: center at engagement, 3° center band, 12° trigger; pure steering cannot shift.
+  Clutch stays full while previewing a choice. On either shifter, slide outward in the clutch
+  strip to return continuously to 0% without lifting, whether or not a shift was sent; a
+  6-design-point hysteresis below the full detent filters holding jitter. A return closes
+  the shifter; a fired shift cannot repeat until the clutch returns to zero (and the pulse
+  expires) or a new engagement after lift. Lifting the clutch instead uses the short smooth
+  release ramp (cancel is immediate). Keyboard remains digital with its existing keys and
+  no pitch shifting.
   Reset is independent; hold continuously for 700 ms
   or more, fire once, and clear on release/cancel. Leaving Reset cancels the entire hold.
 - **Steering.** Physical clockwise screen-normal rotation is positive. Select ±90/120/150/180°
@@ -515,11 +521,14 @@ feedback on their own targets; Reset keeps its 700 ms progress feedback.
   ±180° so the wheel doesn't flip at the seam. Recenter uses the latest pose and clears
   only steering. With no motion sample, steering is centered and unavailable.
 - **H gate.** One finger owns the gate independently of the pedals and other holds.
-  Tap a detent, or swipe through the central rail and lift in the target detent. Only a valid
-  lift changes the selection; crossing a detent in flight never sends it. A reverse swipe
-  must enter the dedicated rightmost lane from the rail; a deliberate tap on R is also valid.
-  Cancellation or a lift outside a valid detent leaves the previous selection alone. Show a
-  candidate separately from the latched detent. This is local input feedback, not telemetry.
+  Tap a detent, or swipe through the central rail and lift in the target detent. Crossing
+  detents only previews them. For the Analog clutch finger, a valid detent may also be
+  committed by deliberately leaving the gate toward the clutch strip and pulling outward;
+  crossing back into the rail or into an invalid detent clears a previous return choice.
+  A reverse swipe must enter the dedicated rightmost lane from the rail; a deliberate
+  separate-finger tap on R is also valid. Cancellation or a lift outside a valid detent
+  leaves the previous selection alone. Show a candidate separately from the latched detent.
+  This is local input feedback, not telemetry.
 - **Report paths and provisional bindings.** Default **Analog** is joystick HID only, for
   use with WF2's Wheel controls when recognized. It uses Report ID 7: X/LX steering,
   Z/LT brake, Rz/RT throttle and the existing positive Y/LY half-axis (0…127) for clutch.
