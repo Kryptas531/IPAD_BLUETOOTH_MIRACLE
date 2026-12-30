@@ -487,9 +487,9 @@ Owner-approved Paddles and H-Pattern designs, separate from §5.2 Screamer RACIN
 existing modes, defaults and persisted settings unchanged. WF2 is a session-only choice in GAME;
 Exit restores the prior GAME source. The full landscape iPad deck has a dark three-column layout:
 left brake, right throttle/handbrake, live steering wheel and LX bar at center, center-top
-dashboard, and top mode switch / input link / Menu. Paddles places large −/+ targets above
-clutch and handbrake; H-Pattern places the large clutch and steering limits on the left, and
-1–6/N/R shift gate on the right. Recenter and hold-to-reset are separate below the wheel.
+dashboard, and top mode switch / input link / Menu. The right throttle is never replaced by a
+shifter. Pedals start near the center grip, with extra physical travel in the lower range.
+The Common Recenter and hold-to-reset stay below the wheel.
 Do not add an ABXY cluster. Mark the existing handbrake **B**, shift-down paddle **X −** and
 shift-up paddle **Y +** on their actual targets. The only new target is **A REAR VIEW** in both
 layouts, separate from the pedals, handbrake and shift controls. Holdable controls show held
@@ -499,7 +499,15 @@ feedback on their own targets; Reset keeps its 700 ms progress feedback.
   linearly from bottom (0%) to top (100%), independently and simultaneously; the finger belongs
   to its originating target until end/cancel. Outside its scale, clamp to the nearest end.
   Handbrake is an independent hold target; sliding from throttle into that strip is still
-  throttle only. Clutch is a separate hold. Reset is independent; hold continuously for 700 ms
+  throttle only. Analog clutch owns one left finger: short inward travel sets 0–100%, and full travel
+  immediately opens the chosen shifter above the clutch. Keep the axis full during a choice.
+  Use the same finger or a second finger to select −/+ or the compact left H gate; a valid lift
+  commits once, and lifting the clutch releases it on a short smooth ramp (cancel is immediate).
+  Analog Paddles also accepts one relative landscape pitch gesture per full-clutch cycle:
+  center at engagement, 3° center band, 12° trigger; tilt does not substitute for steering,
+  and pure steering cannot trigger a shift. A brief momentary button pulse carries a sequential
+  choice. Keyboard remains digital with its existing keys and no pitch shifting.
+  Reset is independent; hold continuously for 700 ms
   or more, fire once, and clear on release/cancel. Leaving Reset cancels the entire hold.
 - **Steering.** Physical clockwise screen-normal rotation is positive. Select ±90/120/150/180°
   (default ±120°); these stops map to full −127/+127 LX on a linear curve. Unwrap around
@@ -513,8 +521,9 @@ feedback on their own targets; Reset keeps its 700 ms progress feedback.
   candidate separately from the latched detent. This is local input feedback, not telemetry.
 - **Report paths and provisional bindings.** Default **Analog** is joystick HID only, for
   use with WF2's Wheel controls when recognized. It uses Report ID 7: X/LX steering,
-  Z/LT brake, Rz/RT throttle; buttons 1–6 are handbrake, RESET, clutch, rear view, shift down
-  and shift up. Direct gear 1–6, R, N are individual button usages 7–14, respectively.
+  Z/LT brake, Rz/RT throttle and the existing positive Y/LY half-axis (0…127) for clutch.
+  Button 3 is the old digital clutch, no longer sent by Analog; all other button usages and the
+  descriptor are unchanged (1 handbrake, 2 RESET, 4 rear view, 5 shift down, 6 shift up). Direct gear 1–6, R, N are individual button usages 7–14, respectively.
   A successful selection latches exactly one gear button, including explicit N, across touch
   release until the next selection. Initial or reset neutral has no gear button held; explicit
   N always releases the previous gear, and its usage is optional to bind if the game exposes
@@ -544,9 +553,11 @@ feedback on their own targets; Reset keeps its 700 ms progress feedback.
   state for the affected path; a new subscription starts neutral, without replacing another
   recipient's pending state. Peripheral reset drops both paths' pending data and resets the
   keyboard read cache to neutral.
-- **Telemetry.** Speed, RPM and actual gear are never inferred from input. This build
-  has no WF2 telemetry feed, so these show dashes, the shift LEDs stay dark, and the
-  tachometer's red-zone artwork is static. There is no Demo state with invented values.
+- **Telemetry.** While the foreground WF2 deck is open, accept Wreckfest 2 Pino Main UDP
+  unicast on port 23123. Only a valid fresh engine RPM is shown. The tachometer uses the
+  same packet's limiter/redline, not a guessed range. Missing, invalid or stale (1 second)
+  samples clear the tachometer; speed and actual gear remain dashes. Never infer telemetry
+  from input. No changes to the helper, HID descriptor, permissions or entitlements.
 - **Acceptance.** On iPad and Windows: compare both rendered layouts against the approved
   Paddles/H-Pattern PNGs plus the labels and rear-view target specified above; verify sign, full
   lock at every limit, simultaneous independent holds/releases, detent, and Reset timing/lifecycle.
