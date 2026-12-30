@@ -506,7 +506,8 @@ feedback on their own targets; Reset keeps its 700 ms progress feedback.
   without lifting or reaching the paddle buttons. The vertical stroke must stay within
   12 design points horizontally of the full point. Direct paddle selection and lift (same
   or second finger) remain available. Relative landscape pitch is another way to send that
-  same pulse: center at engagement, 3° center band, 12° trigger; pure steering cannot shift.
+  same pulse: center at engagement, 3° center band, 12° trigger. Measure tilt about the
+  current device's portrait Y axis even after steering; pure steering or pure roll cannot shift.
   Clutch stays full while previewing a choice. On either shifter, slide outward in the clutch
   strip to return continuously to 0% without lifting, whether or not a shift was sent; a
   6-design-point hysteresis below the full detent filters holding jitter. A return closes
@@ -571,8 +572,9 @@ feedback on their own targets; Reset keeps its 700 ms progress feedback.
 - **Acceptance.** On iPad and Windows: compare both rendered layouts against the approved
   Paddles/H-Pattern PNGs plus the labels and rear-view target specified above; verify sign, full
   lock at every limit, simultaneous independent holds/releases, detent, and Reset timing/lifecycle.
-  In a controller tester verify A/B/X/Y as buttons 4/1/5/6 and RESET/clutch as 2/3; verify
-  all Analog controls work with only a gamepad subscription and produce no keyboard events.
+  In a controller tester verify A/B/X/Y as buttons 4/1/5/6, RESET as button 2, and Analog
+  clutch on Y+ / LY (0…127), not button 3. Verify all Analog controls work with only a
+  gamepad subscription and produce no keyboard events.
   Verify gear buttons 7–14, one-finger gate transitions, reverse protection, latch and cleanup.
   Verify Digital separately in keyboard capture with no gamepad output. Only then bind the
   axes and available buttons under WF2 Wheel controls and verify in game.
