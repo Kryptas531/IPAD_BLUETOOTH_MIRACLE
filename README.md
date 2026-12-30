@@ -73,14 +73,15 @@ Menu releases the controls, shows both HID subscriptions, and lets you explicitl
    These are transmitted inputs, **not verified WF2 defaults**. Windows may use different
    axis labels; identify each by moving only that control. Hold RESET for 0.7 s to bind it.
    Analog sends no keyboard reports. Slide inward on the left clutch to 100% to open the
-   shifter without taking your right finger off the throttle. Slide up and lift to select
-   a paddle or H detent, or use a second finger; the clutch stays full during selection.
-   In Paddles, a short tilt about the tablet's horizontal edge is an alternative: center
-   relative to engagement, then tilt past ±12°. Only one shift is sent per engagement.
-   The H preview never sends input; R needs a deliberate tap or a swipe down the rightmost
-   lane from the center rail. A selected gear remains held until you select
-   another detent, fire RESET, or leave the mode or lose the link. Select N between gear
-   assignments so the previous gear is released. Leave Neutral unbound if WF2 has no Neutral
+   shifter without taking your right finger off the throttle. In Paddles, swipe straight up
+   (+) or down (−) from the full point without lifting, lift on a paddle, or use a second
+   finger. A short tilt about the tablet's horizontal edge past ±12° also shifts once per
+   engagement. Slide outward on the clutch strip for a gradual release without lifting.
+   For H, select through the center rail, then lift in the detent or return to the clutch
+   strip and slide outward to commit. The preview never sends input; R needs a deliberate
+   separate-finger tap or a swipe down the rightmost lane from the center rail. A selected
+   gear remains held until you select another detent, fire RESET, leave the mode or lose the
+   link. Select N between gear assignments so the previous gear is released. Leave Neutral unbound if WF2 has no Neutral
    action; selecting N still releases the previous gear. If the game exposes only sequential
    shift actions, use Paddles. Check Keyboard (digital) separately in a key tester; its HID
    output is keyboard-only, even though the deck displays analog levels.

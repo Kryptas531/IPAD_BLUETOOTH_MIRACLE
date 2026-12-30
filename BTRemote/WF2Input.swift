@@ -65,6 +65,7 @@ struct WF2Link: Equatable {
 struct WF2Layout: Equatable {
     static let designWidth: CGFloat = 1200
     static let designHeight: CGFloat = 834
+    private static let clutchFullTravel: CGFloat = 70
 
     let size: CGSize
     var scaleX: CGFloat { size.width / Self.designWidth }
@@ -175,20 +176,26 @@ struct WF2Layout: Equatable {
         return (pedalZero - (pedalZero - pedalFull) * fraction) * scaleY
     }
 
+    func clutchReturning(from origin: CGPoint, to point: CGPoint) -> Bool {
+        point.y >= clutch.minY && point.y <= clutch.maxY
+            && point.x <= origin.x + (Self.clutchFullTravel - 6) * scaleX
+    }
+
     func clutchLevel(from origin: CGPoint, to point: CGPoint) -> UInt8 {
         guard scaleX > 0, point.x.isFinite else { return 0 }
         let travel = (point.x - origin.x) / scaleX
         // Do not round up to full before the real 70-point detent.
-        return UInt8((max(0, min(1, (travel - 4) / 66)) * 255).rounded(.down))
+        return UInt8((max(0, min(1, (travel - 4) / (Self.clutchFullTravel - 4))) * 255).rounded(.down))
     }
 }
 
-/// Tracks one H-gate finger. Movement only previews; lifting commits.
+/// Tracks one H-gate finger. Movement previews until the owner lifts or returns the clutch.
 private struct WF2GateGesture {
     let id: UUID
     let start: CGPoint
     let layout: WF2Layout
     private(set) var candidate: WF2Gear?
+    private(set) var returnCandidate: WF2Gear?
     private var previous: CGPoint
     private var isTap: Bool
     private var crossedRail = false
@@ -206,7 +213,17 @@ private struct WF2GateGesture {
     }
 
     mutating func move(to point: CGPoint) {
-        guard !isInvalid else { return }
+        let panel = layout.gatePanel
+        if isInvalid || !panel.contains(point) {
+            // For a clutch return, keep the last valid detent through the blank
+            // space below/left of the gate, but never after re-entry or another exit.
+            if panel.contains(point) || point.y < panel.minY || point.x >= panel.maxX {
+                returnCandidate = nil
+            }
+            candidate = nil
+            isInvalid = true
+            return
+        }
         let rail = layout.gateRail
         let reverse = layout.gear(.reverse)
         let delta = hypot((point.x - start.x) / layout.scaleX, (point.y - start.y) / layout.scaleY)
@@ -218,14 +235,9 @@ private struct WF2GateGesture {
             return previous.x + (point.x - previous.x) * (y - previous.y) / (point.y - previous.y)
         }
 
-        if !layout.gatePanel.contains(point) {
-            // Leaving the panel invalidates the entire gesture; a new touch can try again.
-            candidate = nil
-            isInvalid = true
-            return
-        }
         let railX = rail.minX...rail.maxX
-        crossedRail = crossedRail || rail.contains(point) || crossingX(at: rail.midY).map(railX.contains) == true
+        let onRail = rail.contains(point) || crossingX(at: rail.midY).map(railX.contains) == true
+        crossedRail = crossedRail || onRail
         let reverseX = reverse.minX..<reverse.maxX
         if point.y < rail.maxY || !reverseX.contains(point.x) {
             inReverseLane = false
@@ -235,9 +247,13 @@ private struct WF2GateGesture {
         }
 
         candidate = nil
-        if let gear = layout.detent(at: point),
+        let detent = layout.detent(at: point)
+        if let gear = detent,
            (isTap && gear == layout.detent(at: start)) || (crossedRail && (gear != .reverse || inReverseLane)) {
             candidate = gear
+            returnCandidate = gear
+        } else if detent != nil || onRail {
+            returnCandidate = nil
         }
         previous = point
     }
@@ -270,7 +286,8 @@ struct WF2Input {
         let origin: CGPoint
         let layout: WF2Layout
         let pitchSign: Double
-        var full = false
+        var fullPoint: CGPoint?
+        var verticalEligible = false
         var consumed = false
         var pitchCenter: RacingQuaternion?
         var pitchArmed = false
@@ -282,7 +299,7 @@ struct WF2Input {
     private var release: (level: UInt8, start: TimeInterval)?
     private(set) var clutchLevel: UInt8 = 0
     private(set) var pitchDegrees: Int = 0
-    var shifterOpen: Bool { clutch?.full == true }
+    var shifterOpen: Bool { clutch?.fullPoint != nil }
     var shiftConsumed: Bool { clutch?.consumed == true }
     var pitchReady: Bool { clutch?.pitchArmed == true && clutch?.consumed == false && paddle == nil }
     var paddleCandidate: WF2Region? { paddle?.region }
@@ -353,26 +370,69 @@ struct WF2Input {
         clutchLevel = 0
     }
 
-    mutating func moveClutch(_ id: UUID, to point: CGPoint) {
-        guard var held = clutch, held.id == id else { return }
-        if !held.full {
-            clutchLevel = held.layout.clutchLevel(from: held.origin, to: point)
-            guard clutchLevel == 255 else { return }
-            held.full = true
-            held.pitchCenter = currentPose
-            clutch = held
-        }
-        guard !held.consumed else { return }
-        let selection = held.layout.shiftRegion(at: point)
-        if held.layout.shifter == .hPattern {
-            if gate?.id == id { moveGate(id, to: point) }
-            else if selection == .gate, gate == nil {
-                gate = WF2GateGesture(id: id, point: point, layout: held.layout, allowTap: false)
+    mutating func moveClutch(_ id: UUID, to point: CGPoint, now: TimeInterval) {
+        trackClutch(id, to: point, now: now, isLift: false)
+    }
+
+    private mutating func trackClutch(_ id: UUID, to point: CGPoint, now: TimeInterval, isLift: Bool) {
+        guard var held = clutch, held.id == id, point.x.isFinite, point.y.isFinite else { return }
+        let layout = held.layout
+        let level = layout.clutchLevel(from: held.origin, to: point)
+        if held.fullPoint == nil {
+            clutchLevel = level
+            // Zero (not a small dip below full) makes the next engagement a fresh cycle.
+            if level == 0, pulse == nil { held.consumed = false }
+            if level == 255 {
+                held.fullPoint = point
+                held.verticalEligible = true
+                held.pitchCenter = currentPose
             }
-        } else if gate == nil, paddle == nil || paddle?.id == id {
-            if selection == .up || selection == .down { paddle = (id, selection) }
-            else if paddle?.id == id { paddle?.region = nil }
         }
+
+        guard let fullPoint = held.fullPoint else {
+            clutch = held
+            return
+        }
+
+        let selection = layout.shiftRegion(at: point)
+        if !held.consumed {
+            if layout.shifter == .hPattern {
+                if gate?.id == id { moveGate(id, to: point) }
+                else if selection == .gate, gate == nil {
+                    gate = WF2GateGesture(id: id, point: point, layout: layout, allowTap: false)
+                }
+            } else {
+                let dx = (point.x - fullPoint.x) / layout.scaleX
+                let dy = (point.y - fullPoint.y) / layout.scaleY
+                held.verticalEligible = held.verticalEligible && abs(dx) <= 12
+                if !isLift, held.verticalEligible, abs(dy) >= 24, paddle == nil || paddle?.id == id {
+                    paddle = nil
+                    clutch = held
+                    fireShift(dy < 0 ? .up : .down, now: now)
+                    return
+                }
+                if paddle == nil || paddle?.id == id {
+                    if selection == .up || selection == .down { paddle = (id, selection) }
+                    else if paddle?.id == id { paddle?.region = nil }
+                }
+            }
+        }
+
+        if !isLift, layout.clutchReturning(from: held.origin, to: point) {
+            if !held.consumed, gate?.id == id, let selected = gate?.returnCandidate {
+                gear = selected
+                held.consumed = true
+            }
+            gate = nil
+            paddle = nil
+            held.fullPoint = nil
+            held.pitchCenter = nil
+            held.pitchArmed = false
+            pitchDegrees = 0
+            clutchLevel = level
+            if level == 0, pulse == nil { held.consumed = false }
+        }
+        clutch = held
     }
 
     mutating func beginAnalogShift(_ id: UUID, at point: CGPoint, layout: WF2Layout) {
@@ -396,6 +456,10 @@ struct WF2Input {
     mutating func finishAnalogTouches(_ ids: [UUID], lifts: [UUID: CGPoint], now: TimeInterval) {
         let clutchEnded = clutch.map { ids.contains($0.id) } ?? false
         let clutchCancelled = clutchEnded && clutch.flatMap { lifts[$0.id] } == nil
+        if clutchEnded, let id = clutch?.id, let point = lifts[id] {
+            // The final coordinate can choose a spatial target for lift, not a live swipe/return.
+            trackClutch(id, to: point, now: now, isLift: true)
+        }
         // Commit a lift before processing same-event release of the clutch. Cancel never commits.
         if !clutchCancelled, shifterOpen, clutch?.consumed == false {
             if let id = gate?.id, let point = lifts[id] {
@@ -435,7 +499,8 @@ struct WF2Input {
     mutating func advanceTiming(now: TimeInterval) {
         if let pulse, now >= pulse.until {
             self.pulse = nil
-            if clutch == nil { release = (clutchLevel, now) }
+            if clutch == nil, clutchLevel > 0 { release = (clutchLevel, now) }
+            if clutchLevel == 0 { clutch?.consumed = false }
         }
         guard let release else { return }
         let t = min(1, max(0, (now - release.start) / 0.15))
@@ -444,7 +509,7 @@ struct WF2Input {
     }
 
     mutating func updateClutchPitch(_ pose: RacingQuaternion, now: TimeInterval) {
-        guard var held = clutch, held.full, held.layout.shifter == .paddles,
+        guard var held = clutch, held.fullPoint != nil, held.layout.shifter == .paddles,
               !held.consumed, paddle == nil else { return }
         let center = held.pitchCenter ?? pose
         held.pitchCenter = center

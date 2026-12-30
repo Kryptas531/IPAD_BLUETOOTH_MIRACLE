@@ -307,15 +307,22 @@
                 }
                 .font(.system(size: 17 * l.scale, weight: .bold))
                 ProgressView(value: amount).tint(WF2Color.ice)
-                Text(state.shiftConsumed ? "SHIFT SENT  /  RELEASE" :
-                    state.shifterOpen ? "FULL  /  SLIDE UP TO SELECT OR TAP" : "SLIDE INWARD  →")
+                Text(clutchHint)
                     .font(.system(size: 11 * l.scale, weight: .semibold))
+                    .lineLimit(1).minimumScaleFactor(0.7)
             }
             .padding(.horizontal, 17 * l.scale)
             .foregroundStyle(WF2Color.ice)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background { plate(WF2Color.coldPlate, edge: WF2Color.ice.opacity(state.shifterOpen ? 0.9 : 0.42), scale: l.scale) }
             .wf2Placed(l.clutch)
+        }
+
+        private var clutchHint: String {
+            if state.shiftConsumed { return "SHIFT SENT  /  ← SLIDE OUT OR LIFT" }
+            if !state.shifterOpen { return "← RELEASE  /  ENGAGE →" }
+            return shifter == .paddles ? "↑ SHIFT +  /  ↓ SHIFT −  /  ← RELEASE"
+                : "SELECT THROUGH RAIL  /  RETURN & SLIDE OUT"
         }
 
         private func pitchIndicator(_ l: WF2Layout) -> some View {
@@ -669,7 +676,7 @@
                     } else {
                         Text("Bind A/D, S/W, Space/C/R and Q/E. H-Pattern: 1–6 / V; N is optional. Rear view is disabled.")
                     }
-                    Text("Analog: slide clutch inward to 100% first. Tap a detent or swipe through the center and lift. For R, use the rightmost slot.\nSubscription does not confirm a game binding.")
+                    Text("Analog: slide in to 100%. Paddles: swipe straight up (+) or down (−). H: select through the rail, then return and slide out, or lift in the detent. Slide out on the clutch to release without lifting.\nSubscription does not confirm a game binding.")
                     HStack {
                         Button("Resume", action: resume).tint(WF2Color.green)
                         Button("Exit WF2", action: exit)
@@ -776,7 +783,6 @@
                 let earlier = (event?.coalescedTouches(for: touch) ?? []).dropLast()
                 if layout.analog, owned.region == .clutch {
                     for sample in earlier { gyro?.moveWF2Clutch(owned.id, to: sample.location(in: self)) }
-                    gyro?.moveWF2Clutch(owned.id, to: point)
                     gateLifts[owned.id] = point
                 } else if owned.region == .gate {
                     for sample in earlier {

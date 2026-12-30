@@ -396,7 +396,8 @@ struct RacingSourceState: Sendable {
 
         func moveWF2Clutch(_ id: UUID, to point: CGPoint) {
             guard isWF2Active, wf2Route == .analog else { return }
-            wf2.moveClutch(id, to: point)
+            wf2.moveClutch(id, to: point, now: ProcessInfo.processInfo.systemUptime)
+            scheduleWF2Timing()
             publishWF2()
         }
 
