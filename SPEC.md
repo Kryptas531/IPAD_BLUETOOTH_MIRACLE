@@ -486,35 +486,36 @@ neither `7be857e` nor those tests has been compiled or run on this Windows host 
 Owner-approved Paddles and H-Pattern designs, separate from §5.2 Screamer RACING. Keep Home,
 existing modes, defaults and persisted settings unchanged. WF2 is a session-only choice in GAME;
 Exit restores the prior GAME source. The full landscape iPad deck has a dark three-column layout:
-left brake, right throttle/handbrake, live steering wheel and LX bar at center, center-top
+left clutch/brake, right throttle/handbrake, live steering wheel and LX bar at center, center-top
 dashboard, and top mode switch / input link / Menu. The right throttle is never replaced by a
-shifter. Pedals start near the center grip, with extra physical travel in the lower range.
-The Common Recenter and hold-to-reset stay below the wheel.
+shifter. The Common Recenter and hold-to-reset stay below the wheel.
 Do not add an ABXY cluster. Mark the existing handbrake **B**, shift-down paddle **X −** and
-shift-up paddle **Y +** on their actual targets. The only new target is **A REAR VIEW** in both
-layouts, separate from the pedals, handbrake and shift controls. Holdable controls show held
-feedback on their own targets; Reset keeps its 700 ms progress feedback.
+shift-up paddle **Y +** on their actual targets. Keep **A REAR VIEW** separate from the pedals,
+handbrake and shift controls. Holdable controls show held feedback on their own targets;
+Reset keeps its 700 ms progress feedback.
 
-- **Pedals and ownership.** The vertical scale on each pedal maps absolute finger position
-  from bottom (0%) to top (100%), independently and simultaneously. Analog uses a square curve
-  for low-end control and Keyboard retains its previous linear scale; each finger belongs
-  to its originating target until end/cancel. Outside its scale, clamp to the nearest end.
-  Handbrake is an independent hold target; sliding from throttle into that strip is still
-  throttle only. Analog clutch owns one left finger: short inward travel sets 0–100%, and the
-  first 100% sample opens the chosen shifter and anchors its gestures. At full in Paddles,
-  relative vertical travel of 24 design points (up +, down −) sends one momentary pulse
-  without lifting or reaching the paddle buttons. The vertical stroke must stay within
-  12 design points horizontally of the full point. Direct paddle selection and lift (same
-  or second finger) remain available. Relative landscape pitch is another way to send that
-  same pulse: center at engagement, 3° center band, 12° trigger. Measure tilt about the
-  current device's portrait Y axis even after steering; pure steering or pure roll cannot shift.
-  Clutch stays full while previewing a choice. On either shifter, slide outward in the clutch
-  strip to return continuously to 0% without lifting, whether or not a shift was sent; a
-  6-design-point hysteresis below the full detent filters holding jitter. A return closes
-  the shifter; a fired shift cannot repeat until the clutch returns to zero (and the pulse
-  expires) or a new engagement after lift. Lifting the clutch instead uses the short smooth
-  release ramp (cancel is immediate). Keyboard remains digital with its existing keys and
-  no pitch shifting.
+- **Pedals and ownership.** Both Analog layouts have three vertical pedals with a common
+  zero at design y=650 on the 1200×834 deck: left-to-right clutch (96 points), brake
+  (160 points), throttle (224 points). Clutch and brake sit on the left for the left thumb;
+  throttle sits near the right hand. The travel and scale are the same geometry, away from
+  the bottom edge. Up applies a pedal and down continuously releases it by absolute finger
+  position. Clutch is linear; brake and throttle retain a square curve for low-end control.
+  Each finger belongs to its originating target until end/cancel. Outside its scale, clamp
+  to the nearest end; sliding into another pedal, handbrake or rear view never acquires it.
+  Keyboard retains its prior layout, linear brake/throttle scales and digital clutch.
+- **Analog shifting.** Full clutch opens the left shifter. Down along the clutch scale always
+  releases; to shift without lifting, first hold 100%, then slide left at the full mark into
+  the separate shift lane. In Paddles, swipe 24 design points up (+) or down (−) within that
+  lane for a single momentary pulse. Slide back to the clutch scale and down to release
+  without lifting. A paddle lift can still select directly (same finger after entering the
+  lane, or a separate finger with clutch full). Relative landscape pitch is another way to
+  send that same pulse: center at engagement, 3° center band, 12° trigger. Measure tilt about
+  the current device's portrait Y axis even after steering; pure steering or pure roll cannot
+  shift. Clutch stays full while in the shift lane or previewing a choice. A return below
+  100% on the clutch scale closes the shifter. A fired shift cannot repeat until the clutch
+  returns to zero (and the pulse expires) or a new engagement after lift. Lifting the clutch
+  instead uses the short smooth release ramp (cancel is immediate). Keyboard has no pitch
+  shifting.
   Reset is independent; hold continuously for 700 ms
   or more, fire once, and clear on release/cancel. Leaving Reset cancels the entire hold.
 - **Steering.** Physical clockwise screen-normal rotation is positive. Select ±90/120/150/180°
@@ -523,9 +524,10 @@ feedback on their own targets; Reset keeps its 700 ms progress feedback.
   only steering. With no motion sample, steering is centered and unavailable.
 - **H gate.** One finger owns the gate independently of the pedals and other holds.
   Tap a detent, or swipe through the central rail and lift in the target detent. Crossing
-  detents only previews them. For the Analog clutch finger, a valid detent may also be
-  committed by deliberately leaving the gate toward the clutch strip and pulling outward;
-  crossing back into the rail or into an invalid detent clears a previous return choice.
+  detents only previews them. From the Analog clutch's left shift lane, continue up to the
+  gate and follow the rail. Lift at a valid detent or return toward the clutch scale and
+  slide below 100% to commit without lifting; crossing back into the rail or into an invalid
+  detent clears a previous return choice.
   A reverse swipe must enter the dedicated rightmost lane from the rail; a deliberate
   separate-finger tap on R is also valid. Cancellation or a lift outside a valid detent
   leaves the previous selection alone. Show a candidate separately from the latched detent.
