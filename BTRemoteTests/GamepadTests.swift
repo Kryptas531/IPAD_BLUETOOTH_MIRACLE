@@ -1008,15 +1008,26 @@ struct GamepadTests {
                             shifter == .paddles ? .sequential : .gate, "right selector is always targetable")
                 expectEqual(layout.sequentialCenter, CGPoint(x: 1039, y: 495), "sequential design center")
                 expectClose(layout.gateRail.midY / layout.scaleY, 495, 1e-9, "rail shares the sequential centerline")
+                expectClose(layout.gateRail.minX / layout.scaleX, 962, 1e-9, "rail starts at the 1/2 column")
+                expectClose(layout.gateRail.maxX / layout.scaleX, 1100, 1e-9, "rail ends at the N/R column")
                 for (gear, x, y): (WF2Gear, CGFloat, CGFloat) in [
-                    (.first, 931, 442), (.second, 931, 548), (.third, 985, 442), (.fourth, 985, 548),
-                    (.fifth, 1039, 442), (.sixth, 1039, 548), (.neutral, 1093, 442), (.reverse, 1093, 548)
+                    (.first, 962, 442), (.second, 962, 540), (.third, 1008, 442), (.fourth, 1008, 540),
+                    (.fifth, 1054, 442), (.sixth, 1054, 540), (.neutral, 1100, 442), (.reverse, 1100, 540)
                 ] {
                     let point = layout.designPoint(middle(layout.gear(gear)))
                     expectClose(point.x, x, 1e-9, "gear center column")
                     expectClose(point.y, y, 1e-9, "gear center row")
                     expectEqual(layout.detent(at: layout.point(CGPoint(x: x, y: y))), gear, "gear hit agrees with artwork")
+                    let detent = layout.gear(gear)
+                    expect(layout.gatePanel.contains(CGPoint(x: detent.minX, y: detent.minY))
+                            && layout.gatePanel.contains(CGPoint(x: detent.maxX, y: detent.maxY)),
+                           "the entire detent fits in the selector")
                 }
+                let reverse = layout.gear(.reverse)
+                let bEdge = CGPoint(x: layout.analogHandbrake.minX, y: reverse.midY)
+                expectClose((bEdge.x - reverse.maxX) / layout.scaleX, 12, 1e-9, "R has clearance from B")
+                expectEqual(layout.detent(at: bEdge), nil, "B edge cannot hit the reverse detent")
+                expectEqual(layout.region(at: bEdge), .handbrake, "B owns its edge beside R")
                 for (region, frame, x, width, travel) in pedals {
                     let zero = layout.pedalMark(0, for: region), full = layout.pedalMark(1, for: region)
                     expectClose(frame.midX / layout.scaleX, x, 1e-9, "pedal center")
@@ -1086,7 +1097,7 @@ struct GamepadTests {
         expectEqual(pad.pedalLevel(at: pad.pedalMark(0, for: .throttle) - 35, for: .throttle),
                     6, "long throttle stroke retains low-end resolution")
 
-        for screen in [pad.size, CGSize(width: 1180, height: 820)] {
+        for screen in [pad.size, CGSize(width: 1180, height: 820), CGSize(width: 1024, height: 680)] {
             let h = WF2Layout(size: screen, shifter: .hPattern, analog: true)
             let pickup = h.point(h.sequentialCenter)
             func at(_ gear: WF2Gear) -> CGPoint { middle(h.gear(gear)) }
@@ -1102,12 +1113,23 @@ struct GamepadTests {
                 input.moveAnalogShift(shift, to: at(gear), now: 3)
                 expectEqual(input.gearCandidate, gear, "valid path previews the destination")
                 expectEqual(input.report, .zero, "preview alone sends no gear or clutch")
+                let detentY = WF2Layout.analogDetentCenter(gear).y
+                let beyond = CGPoint(x: at(gear).x, y: at(gear).y + (detentY > 495 ? 4 : -4) * h.scaleY)
+                input.moveAnalogShift(shift, to: beyond, now: 3)
+                expectEqual(input.hKnob?.y, detentY, "knob cannot travel beyond the drawn slot")
+                expectEqual(input.gearCandidate, gear, "small overshoot within the detent remains valid")
                 input.finishAnalogTouches([shift], lifts: [shift: at(gear)], now: 3)
                 expectEqual(input.report.wf2Gear, gear, "lift latches only the destination")
                 expectEqual(input.hKnob, WF2Layout.analogDetentCenter(gear), "latched knob parks in the detent")
                 input.beginAnalogShift(shift, at: at(gear), layout: h)
                 input.finishAnalogTouches([shift], lifts: [shift: at(gear)], now: 3)
                 expectEqual(input.report.wf2Gear, gear, "pickup and release without movement retains the latched detent")
+                input.beginAnalogShift(shift, at: at(gear), layout: h)
+                input.moveAnalogShift(shift, to: rail(gear), now: 3)
+                expectEqual(input.report, .zero, "leaving a latched detent releases its button immediately")
+                input.finishAnalogTouches([shift], lifts: [:], now: 3)
+                expectEqual(input.report, .zero, "cancel from the rail leaves neutral, including after explicit N")
+                expectEqual(input.hKnob, nil, "cancel clears the knob gesture")
             }
 
             var input = WF2Input()
@@ -1121,6 +1143,43 @@ struct GamepadTests {
             expectEqual(input.report, .zero, "invalid reverse lift stays neutral")
 
             let hand = UUID()
+            let besideReverse = CGPoint(x: h.analogHandbrake.minX + h.scaleX, y: at(.reverse).y)
+            var adjacent = WF2Input()
+            guard let bRegion = h.region(at: besideReverse) else {
+                expect(false, "the handbrake is hittable beside R")
+                continue
+            }
+            _ = adjacent.begin(hand, in: bRegion, now: 4)
+            adjacent.move(hand, to: h.region(at: at(.reverse)))
+            expectEqual(adjacent.report, GamepadReport(buttons: [.wf2Handbrake]),
+                        "a B-owned finger cannot acquire R by crossing into it")
+            adjacent.beginAnalogShift(shift, at: pickup, layout: h)
+            adjacent.moveAnalogShift(shift, to: rail(.reverse), now: 4)
+            adjacent.finishAnalogTouches([shift], lifts: [shift: at(.reverse)], now: 4)
+            expectEqual(adjacent.report, GamepadReport(buttons: [.wf2Handbrake], wf2Gear: .reverse),
+                        "R can latch from its rail while independent B is held")
+            adjacent.end(hand)
+            expectEqual(adjacent.report, GamepadReport(wf2Gear: .reverse), "releasing B leaves R latched")
+
+            let offsetPickup = CGPoint(x: at(.reverse).x + 18 * h.scaleX, y: at(.reverse).y)
+            adjacent.beginAnalogShift(shift, at: offsetPickup, layout: h)
+            adjacent.moveAnalogShift(shift, to: besideReverse, now: 4)
+            expectEqual(adjacent.report, .zero, "a selector finger entering B releases R without pressing B")
+            expectEqual(adjacent.gearCandidate, nil, "physical exit invalidates R even with a pickup offset")
+            adjacent.finishAnalogTouches([shift], lifts: [shift: besideReverse], now: 4)
+            expectEqual(adjacent.report, .zero, "lifting in B cannot re-latch R")
+            adjacent.beginAnalogShift(shift, at: pickup, layout: h)
+            adjacent.moveAnalogShift(shift, to: rail(.reverse), now: 4)
+            adjacent.finishAnalogTouches([shift], lifts: [shift: at(.reverse)], now: 4)
+            _ = adjacent.begin(hand, in: bRegion, now: 4)
+            adjacent.beginAnalogShift(shift, at: at(.reverse), layout: h)
+            expectEqual(adjacent.report, GamepadReport(buttons: [.wf2Handbrake], wf2Gear: .reverse),
+                        "R and B are both held before exiting the deck")
+            adjacent.neutralize()
+            adjacent.moveAnalogShift(shift, to: besideReverse, now: 4)
+            adjacent.finishAnalogTouches([shift, hand], lifts: [shift: at(.reverse)], now: 4)
+            expectEqual(adjacent.report, .zero, "deck exit clears R and B and stale touches cannot restore them")
+
             _ = input.begin(hand, in: .handbrake, now: 4)
             _ = input.begin(gasID, in: .throttle, level: 171, now: 4)
             input.beginClutch(clutchID, at: clutchPoint(0.5, h), layout: h, pitchSign: 1)
@@ -1134,18 +1193,19 @@ struct GamepadTests {
             expectEqual(input.report, GamepadReport(buttons: [.wf2Handbrake], ly: 63, rt: 171, wf2Gear: .fourth),
                         "gear, clutch, throttle and handbrake are independent")
             input.beginAnalogShift(shift, at: at(.fourth), layout: h)
-            let leaving = h.point(CGPoint(x: 985, y: 534))
+            let leaving = h.point(CGPoint(x: 1008, y: 526))
             input.moveAnalogShift(shift, to: leaving, now: 4)
             expectEqual(input.report, GamepadReport(buttons: [.wf2Handbrake], ly: 63, rt: 171),
                         "leave the detent and release only the gear immediately")
-            expectClose(Double(input.hKnob?.y ?? 0), 534, 1e-9, "knob follows the finger between detents")
+            expectClose(Double(input.hKnob?.y ?? 0), 526, 1e-9, "knob follows the finger between detents")
             input.moveAnalogShift(shift, to: at(.reverse), now: 4)
             expectEqual(input.gearCandidate, nil, "lower slot cannot hop straight across to reverse")
-            expectEqual(input.hKnob?.x, 985, "the knob stays in its slot until the rail")
+            expectEqual(input.hKnob?.x, 1008, "the knob stays in its slot until the rail")
             input.finishAnalogTouches([shift], lifts: [shift: at(.reverse)], now: 4)
             expectEqual(input.report.wf2Gear, nil, "invalid lift after leaving a gear stays neutral")
 
             input.beginAnalogShift(shift, at: pickup, layout: h)
+            input.moveAnalogShift(shift, to: rail(.fifth), now: 4)
             input.moveAnalogShift(shift, to: at(.fifth), now: 4)
             input.finishAnalogTouches([shift], lifts: [shift: at(.fifth)], now: 4)
             input.beginAnalogShift(shift, at: at(.fifth), layout: h)
@@ -1155,12 +1215,14 @@ struct GamepadTests {
                         "rail lift leaves neutral, and simultaneous clutch cancel releases only Y+")
 
             input.beginAnalogShift(shift, at: pickup, layout: h)
+            input.moveAnalogShift(shift, to: rail(.fifth), now: 4)
             input.moveAnalogShift(shift, to: at(.fifth), now: 4)
             input.finishAnalogTouches([shift], lifts: [:], now: 4)
             expectEqual(input.report.wf2Gear, nil, "cancel never commits a preview")
             input.beginAnalogShift(shift, at: pickup, layout: h)
+            input.moveAnalogShift(shift, to: rail(.fifth), now: 4)
             input.moveAnalogShift(shift, to: at(.fifth), now: 4)
-            input.finishAnalogTouches([shift], lifts: [shift: h.point(CGPoint(x: 1039, y: 600))], now: 4)
+            input.finishAnalogTouches([shift], lifts: [shift: h.point(CGPoint(x: 1054, y: 600))], now: 4)
             expectEqual(input.report.wf2Gear, nil, "lift beyond gate never latches")
         }
 

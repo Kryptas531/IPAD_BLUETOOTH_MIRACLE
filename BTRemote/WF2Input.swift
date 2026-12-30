@@ -97,7 +97,9 @@ struct WF2Layout: Equatable {
     var sequentialCenter: CGPoint { CGPoint(x: 1039, y: Self.railY) }
     static let sequentialLimit: CGFloat = 32
     static let pickupRadius: CGFloat = 22
-    static let gateColumns: [CGFloat] = [931, 985, 1039, 1093]
+    static let gateColumns: [CGFloat] = [962, 1008, 1054, 1100]
+    static let gateTopY: CGFloat = 442
+    static let gateBottomY: CGFloat = 540
     static let railY: CGFloat = 495
     private var pedalZero: CGFloat { analog ? 374 : 770 }
 
@@ -106,17 +108,17 @@ struct WF2Layout: Equatable {
     func designPoint(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x / scaleX, y: point.y / scaleY) }
 
     static func analogDetentCenter(_ gear: WF2Gear) -> CGPoint {
-        let (column, y): (Int, CGFloat) = switch gear {
-        case .first: (0, 442)
-        case .second: (0, 548)
-        case .third: (1, 442)
-        case .fourth: (1, 548)
-        case .fifth: (2, 442)
-        case .sixth: (2, 548)
-        case .neutral: (3, 442)
-        case .reverse: (3, 548)
+        let (column, lower): (Int, Bool) = switch gear {
+        case .first: (0, false)
+        case .second: (0, true)
+        case .third: (1, false)
+        case .fourth: (1, true)
+        case .fifth: (2, false)
+        case .sixth: (2, true)
+        case .neutral: (3, false)
+        case .reverse: (3, true)
         }
-        return CGPoint(x: gateColumns[column], y: y)
+        return CGPoint(x: gateColumns[column], y: lower ? gateBottomY : gateTopY)
     }
 
     private func pedalTravel(_ region: WF2Region) -> CGFloat {
@@ -155,7 +157,8 @@ struct WF2Layout: Equatable {
     }
 
     var gateRail: CGRect {
-        analog ? rect(931, Self.railY - 9, 162, 18) : rect(851, 164, 306, 34)
+        let columns = Self.gateColumns
+        return analog ? rect(columns[0], Self.railY - 9, columns[3] - columns[0], 18) : rect(851, 164, 306, 34)
     }
 
     func detent(at point: CGPoint) -> WF2Gear? {
@@ -331,7 +334,8 @@ private struct WF2HLever {
             }
         }
         if let branch {
-            let y = lower ? min(548, max(rail, point.y)) : max(442, min(rail, point.y))
+            let y = lower ? min(WF2Layout.gateBottomY, max(rail, point.y))
+                          : max(WF2Layout.gateTopY, min(rail, point.y))
             knob = CGPoint(x: columns[branch], y: y)
             candidate = layout.detent(at: layout.point(point)).flatMap { gear in
                 WF2Layout.analogDetentCenter(gear).x == columns[branch] && (point.y > rail) == lower ? gear : nil
