@@ -75,6 +75,7 @@
                     if menuOpen { menu(l) }
                 }
             }
+            .ignoresSafeArea(.container, edges: route == .analog ? .all : [])
             .foregroundStyle(WF2Color.text)
             .environment(\.colorScheme, .dark)
             .task(id: listensForRPM) { await receiveRPM() }
@@ -169,8 +170,12 @@
                 pedal(brake: true, l).wf2Placed(l.brake)
                 pedal(brake: false, l).wf2Placed(l.throttle)
             }
-            holdPlate("Handbrake", hint: "B / HOLD", tint: WF2Color.amber, fill: WF2Color.warmPlate,
-                      held: state.held.buttons.contains(.wf2Handbrake), l).wf2Placed(l.analog ? l.analogHandbrake : l.handbrake)
+            if l.analog {
+                verticalHandbrake(l)
+            } else {
+                holdPlate("Handbrake", hint: "B / HOLD", tint: WF2Color.amber, fill: WF2Color.warmPlate,
+                          held: state.held.buttons.contains(.wf2Handbrake), l).wf2Placed(l.handbrake)
+            }
             let rearEnabled = route == .analog && link.canDrive(route)
             let rearHeld = state.held.buttons.contains(.wf2RearView)
             controlPlate("A", hint: "REAR VIEW", tint: rearHeld ? WF2Color.background : WF2Color.ice,
@@ -180,20 +185,13 @@
                 .accessibilityLabel(rearEnabled ? "A, rear view" : "A, rear view unavailable")
                 .wf2Placed(l.analog ? l.analogRearView : l.rearView)
             if l.analog {
-                shiftLane(l)
-                analogShiftHint(l)
-                if state.shifterOpen {
-                    if shifter == .paddles {
-                        paddle(up: false, l).wf2Placed(l.shiftDown)
-                        paddle(up: true, l).wf2Placed(l.shiftUp)
-                    } else {
-                        hGate(l)
+                if shifter == .paddles {
+                    sequentialLever(l)
+                    if state.clutchFull {
+                        pitchIndicator(l).wf2Placed(l.rect(24, 422, 227, 28))
                     }
                 } else {
-                    Text(shifter == .paddles ? "SEQUENTIAL  /  FULL CLUTCH TO SHIFT" : "H-PATTERN  /  \(state.gear.map { "SELECTED \($0.label)" } ?? "FULL CLUTCH TO SHIFT")")
-                        .font(.system(size: 14 * l.scale, weight: .bold))
-                        .foregroundStyle(WF2Color.muted)
-                        .wf2Placed(l.gatePanel)
+                    hGate(l)
                 }
             } else if shifter == .paddles {
                 paddle(up: false, l).wf2Placed(l.leftTop)
@@ -275,19 +273,19 @@
                     .frame(maxWidth: .infinity, alignment: .trailing)
                 Text(up ? "Y / SHIFT UP" : "X / SHIFT DOWN")
                     .font(.system(size: 13 * l.scale, weight: .medium)).foregroundStyle(WF2Color.muted)
-                    .padding((l.analog ? 11 : 21) * l.scale)
+                    .padding(21 * l.scale)
                 ZStack {
-                    RoundedRectangle(cornerRadius: 3 * l.scale).frame(width: (l.analog ? 58 : 101) * l.scale, height: (l.analog ? 10 : 14) * l.scale)
+                    RoundedRectangle(cornerRadius: 3 * l.scale).frame(width: 101 * l.scale, height: 14 * l.scale)
                     if up {
-                        RoundedRectangle(cornerRadius: 3 * l.scale).frame(width: (l.analog ? 10 : 14) * l.scale, height: (l.analog ? 58 : 101) * l.scale)
+                        RoundedRectangle(cornerRadius: 3 * l.scale).frame(width: 14 * l.scale, height: 101 * l.scale)
                     }
                 }
                 .foregroundStyle(state.held.buttons.contains(up ? .wf2ShiftUp : .wf2ShiftDown)
-                    ? WF2Color.amber : state.paddleCandidate == (up ? .up : .down) ? WF2Color.ice : WF2Color.text)
+                    ? WF2Color.amber : WF2Color.text)
                 .frame(maxWidth: .infinity, maxHeight: .infinity).offset(y: 10 * l.scale)
                 stripes(WF2Color.amber, scale: 0.58 * l.scale)
                     .frame(maxHeight: .infinity, alignment: .bottomLeading)
-                    .padding(.leading, 22 * l.scale).padding(.bottom, (l.analog ? 12 : 26) * l.scale)
+                    .padding(.leading, 22 * l.scale).padding(.bottom, 26 * l.scale)
             }
         }
 
@@ -309,64 +307,49 @@
             }
         }
 
-        private func analogShiftHint(_ l: WF2Layout) -> some View {
-            let hint = state.shiftConsumed ? "SHIFT SENT  /  BACK TO PEDAL, ↓ RELEASE"
-                : state.shiftLaneActive ? (shifter == .paddles ? "SWIPE ↑ + / ↓ −   •   OR GLIDE RIGHT AND LIFT" : "↑ TO H GATE  /  FOLLOW THE RAIL")
-                : "↑ APPLY  /  ↓ RELEASE  /  AT 100%, SLIDE LEFT TO SHIFT"
-            return VStack(spacing: 5 * l.scale) {
-                Text(hint)
-                    .font(.system(size: 11 * l.scale, weight: .bold))
-                    .foregroundStyle(state.shifterOpen ? WF2Color.ice : WF2Color.muted)
-                    .lineLimit(1).minimumScaleFactor(0.75)
-                if shifter == .paddles, state.shifterOpen {
-                    pitchIndicator(l)
-                } else if shifter == .hPattern, state.shiftLaneActive {
-                    Text("LIFT IN GEAR OR RETURN TO CLUTCH AND RELEASE")
-                        .font(.system(size: 10 * l.scale, weight: .semibold))
-                        .foregroundStyle(WF2Color.muted)
-                }
+        private func verticalHandbrake(_ l: WF2Layout) -> some View {
+            let held = state.held.buttons.contains(.wf2Handbrake)
+            return VStack(spacing: 7 * l.scale) {
+                Text("B").font(.system(size: 25 * l.scale, weight: .black))
+                Text("HAND\nBRAKE").multilineTextAlignment(.center)
+                    .font(.system(size: 10 * l.scale, weight: .black))
+                Text(held ? "ON" : "HOLD").font(.system(size: 9 * l.scale, weight: .semibold))
             }
-            .wf2Placed(l.rect(20, 235, 350, 52))
+            .foregroundStyle(held ? WF2Color.background : WF2Color.amber)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background { plate(held ? WF2Color.amber : WF2Color.warmPlate, edge: WF2Color.amber, scale: l.scale, corner: 8) }
+            .accessibilityLabel("B, hold handbrake")
+            .wf2Placed(l.analogHandbrake)
         }
 
-        @ViewBuilder private func shiftLane(_ l: WF2Layout) -> some View {
-            let lane = l.shiftLane
-            let y = l.pedalMark(1, for: .clutch)
-            let tint = WF2Color.ice.opacity(state.shifterOpen ? 0.92 : 0.48)
-            if state.shifterOpen {
-                Path { path in
-                    path.move(to: CGPoint(x: lane.midX, y: l.gatePanel.maxY))
-                    path.addLine(to: CGPoint(x: lane.midX, y: lane.minY))
-                }
-                .stroke(tint.opacity(0.6), style: StrokeStyle(lineWidth: l.scale, dash: [4 * l.scale, 5 * l.scale]))
-            }
-            ZStack {
-                plate(state.shiftLaneActive ? WF2Color.coldPlate : WF2Color.inset, edge: tint, scale: l.scale, corner: 7)
-                VStack(spacing: 0) {
-                    Text(shifter == .paddles ? "↑  +" : "↑")
-                    Spacer()
-                    Text(shifter == .paddles ? "↓  −" : "H")
-                }
-                .font(.system(size: 15 * l.scale, weight: .bold))
-                .padding(.vertical, 12 * l.scale)
-                .foregroundStyle(tint)
-            }
-            .wf2Placed(lane)
-            Path { path in
-                let x = lane.midX + 5 * l.scaleX
-                path.move(to: CGPoint(x: l.clutch.minX, y: y))
-                path.addLine(to: CGPoint(x: x, y: y))
-                path.move(to: CGPoint(x: x + 6 * l.scaleX, y: y - 5 * l.scaleY))
-                path.addLine(to: CGPoint(x: x, y: y))
-                path.addLine(to: CGPoint(x: x + 6 * l.scaleX, y: y + 5 * l.scaleY))
-            }
-            .stroke(tint, style: StrokeStyle(lineWidth: 2 * l.scale, lineCap: .round, lineJoin: .round))
+        @ViewBuilder private func sequentialLever(_ l: WF2Layout) -> some View {
+            let center = l.sequentialCenter
+            let travel = state.sequentialTravel
+            plate(WF2Color.inset, scale: l.scale, corner: 8).wf2Placed(l.gatePanel)
+            Text("SEQUENTIAL")
+                .font(.system(size: 11 * l.scale, weight: .black))
+                .foregroundStyle(WF2Color.muted)
+                .wf2Placed(l.rect(910, 479, 98, 32))
+            Capsule().fill(WF2Color.background)
+                .overlay { Capsule().strokeBorder(WF2Color.edge, lineWidth: l.scale) }
+                .wf2Placed(l.rect(center.x - 8, center.y - 52, 16, 104))
+            Text("Y +  ↑").font(.system(size: 15 * l.scale, weight: .heavy))
+                .foregroundStyle(travel <= -24 ? WF2Color.amber : WF2Color.text)
+                .wf2Placed(l.rect(1066, 447, 54, 28))
+            Text("X −  ↓").font(.system(size: 15 * l.scale, weight: .heavy))
+                .foregroundStyle(travel >= 24 ? WF2Color.amber : WF2Color.text)
+                .wf2Placed(l.rect(1066, 515, 54, 28))
+            Circle().fill(WF2Color.plate)
+                .overlay { Circle().strokeBorder(WF2Color.amber, lineWidth: 2 * l.scale) }
+                .overlay { Capsule().fill(WF2Color.amber).frame(width: 17 * l.scale, height: 3 * l.scale) }
+                .accessibilityLabel("Sequential selector")
+                .wf2Placed(l.rect(center.x - 17, center.y + travel - 17, 34, 34))
         }
 
         private func analogPedal(_ title: String, axis: String, region: WF2Region, frame: CGRect, level: UInt8,
                                  color: Color, fill: Color, _ l: WF2Layout) -> some View {
             let amount = CGFloat(level) / 255
-            let highlighted = region == .clutch && state.shifterOpen
+            let highlighted = region == .clutch && state.clutchFull
             return ZStack(alignment: .topLeading) {
                 plate(fill, edge: color.opacity(highlighted ? 0.94 : 0.46), scale: l.scale, corner: 9)
                 Canvas { context, size in
@@ -646,7 +629,7 @@
                 gate.move(to: CGPoint(x: p(.first).x, y: railY))
                 gate.addLine(to: CGPoint(x: p(.reverse).x, y: railY))
                 for (upper, lower) in [(WF2Gear.first, WF2Gear.second), (.third, .fourth), (.fifth, .sixth), (.neutral, .reverse)] {
-                    gate.move(to: upper == .neutral ? CGPoint(x: p(lower).x, y: railY) : p(upper))
+                    gate.move(to: upper == .neutral && !l.analog ? CGPoint(x: p(lower).x, y: railY) : p(upper))
                     gate.addLine(to: p(lower))
                 }
                 context.stroke(gate, with: .color(WF2Color.background), style: StrokeStyle(lineWidth: 15 * l.scale, lineCap: .round))
@@ -662,9 +645,9 @@
             ForEach(WF2Gear.allCases, id: \.self) { gear in
                 let isSelected = gear == state.gear
                 let isCandidate = gear == state.gearCandidate
-                let buttonSize = (gear == .neutral ? 28.0 : l.analog ? 34.0 : isSelected ? 56.0 : 47.0) * l.scale
+                let buttonSize = (l.analog ? 27.0 : gear == .neutral ? 28.0 : isSelected ? 56.0 : 47.0) * l.scale
                 Text(gear.label)
-                    .font(.system(size: (gear == .neutral ? 14 : 25) * l.scale, weight: .bold))
+                    .font(.system(size: (l.analog || gear == .neutral ? 14 : 25) * l.scale, weight: .bold))
                     .foregroundStyle(isSelected ? WF2Color.background : gear == .reverse ? WF2Color.red : WF2Color.text)
                     .frame(width: buttonSize, height: buttonSize)
                     .background(isSelected ? WF2Color.amber : gear == .neutral ? WF2Color.inset : WF2Color.edge.opacity(0.32), in: Circle())
@@ -679,6 +662,13 @@
                     .accessibilityLabel("Gear \(gear.label)")
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
                     .wf2Placed(l.gear(gear))
+            }
+            if l.analog {
+                let knob = state.hKnob ?? l.sequentialCenter
+                Circle().strokeBorder(WF2Color.ice, lineWidth: 2.25 * l.scale)
+                    .background(WF2Color.ice.opacity(0.14), in: Circle())
+                    .accessibilityLabel("H selector knob")
+                    .wf2Placed(l.rect(knob.x - 18, knob.y - 18, 36, 36))
             }
         }
 
@@ -770,7 +760,7 @@
                     } else {
                         Text("Bind A/D, S/W, Space/C/R and Q/E. H-Pattern: 1–6 / V; N is optional. Rear view is disabled.")
                     }
-                    Text("Analog: slide up to 100%, then left into the shift lane. Paddles: swipe straight up (+) or down (−) in the lane, or glide diagonally up-right and lift on X − / Y +. H: follow the rail, then lift in the detent or return to the clutch. Slide down the clutch scale to release.\nSubscription does not confirm a game binding.")
+                    Text("Analog: move the right lever up/down, or guide the H knob along the gate and lift in a gear. Both work independently of the clutch. For pitch shift, apply full clutch in Paddles and tilt around the horizontal edge.\nSubscription does not confirm a game binding.")
                     HStack {
                         Button("Resume", action: resume).tint(WF2Color.green)
                         Button("Exit WF2", action: exit)
@@ -820,13 +810,13 @@
             // The first accepted gate touch owns it; other fingers can still drive the pedals.
             for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
                 let point = touch.location(in: self)
-                guard let gyro, let region = layout.region(at: point, shifterOpen: gyro.wf2Display.shifterOpen) else { continue }
+                guard let gyro, let region = layout.region(at: point) else { continue }
                 let id = UUID()
                 ids[ObjectIdentifier(touch)] = (id, region)
                 if layout.analog, region == .clutch {
                     let sign: Double = window?.windowScene?.interfaceOrientation == .landscapeRight ? -1 : 1
                     gyro.beginWF2Clutch(id, at: point, layout: layout, pitchSign: sign)
-                } else if layout.analog, region == .gate || region == .up || region == .down {
+                } else if layout.analog, region == .gate || region == .sequential {
                     gyro.beginWF2AnalogShift(id, at: point, layout: layout)
                 } else if region == .gate {
                     gyro.beginWF2Gate(id, at: point, layout: layout)
@@ -839,15 +829,14 @@
         override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
             for touch in touches {
                 guard let owned = ids[ObjectIdentifier(touch)] else { continue }
-                // Keep the trajectory for the gate and RESET; pedals use the latest level.
-                let tracksPath = owned.region == .gate || owned.region == .recovery
-                    || (layout.analog && owned.region == .clutch)
+                // Keep each selector/reset trajectory; pedals use the latest level.
+                let tracksPath = owned.region == .gate || owned.region == .sequential || owned.region == .recovery
                 let samples = tracksPath ? event?.coalescedTouches(for: touch) ?? [touch] : [touch]
                 for sample in samples {
                     let point = sample.location(in: self)
                     if layout.analog, owned.region == .clutch {
                         gyro?.moveWF2Clutch(owned.id, to: point)
-                    } else if layout.analog, owned.region == .gate || owned.region == .up || owned.region == .down {
+                    } else if layout.analog, owned.region == .gate || owned.region == .sequential {
                         gyro?.moveWF2AnalogShift(owned.id, to: point)
                     } else if owned.region == .gate {
                         gyro?.moveWF2Gate(owned.id, to: point)
@@ -876,7 +865,6 @@
                 let point = touch.location(in: self)
                 let earlier = (event?.coalescedTouches(for: touch) ?? []).dropLast()
                 if layout.analog, owned.region == .clutch {
-                    for sample in earlier { gyro?.moveWF2Clutch(owned.id, to: sample.location(in: self)) }
                     gateLifts[owned.id] = point
                 } else if owned.region == .gate {
                     for sample in earlier {
@@ -884,8 +872,13 @@
                         if layout.analog { gyro?.moveWF2AnalogShift(owned.id, to: p) }
                         else { gyro?.moveWF2Gate(owned.id, to: p) }
                     }
+                    // Publish leaving a latched detent before any new gear commits on this lift.
+                    if layout.analog { gyro?.moveWF2AnalogShift(owned.id, to: point) }
                     gateLifts[owned.id] = point
-                } else if layout.analog, owned.region == .up || owned.region == .down {
+                } else if owned.region == .sequential {
+                    for sample in earlier {
+                        gyro?.moveWF2AnalogShift(owned.id, to: sample.location(in: self))
+                    }
                     gateLifts[owned.id] = point
                 }
             }

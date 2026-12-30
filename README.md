@@ -76,19 +76,16 @@ Menu releases the controls, shows both HID subscriptions, and lets you explicitl
    clutch and brake under the left thumb, throttle on the right. Start on the shared 0%
    line, slide up to apply and down to release without lifting. The clutch has the shortest
    stroke; the brake is longer and the throttle longest.
-   At 100% clutch, slide left into the separate shift lane. In Paddles, swipe straight up (+) or
-   down (−) in that lane; down on the clutch scale always releases instead. You can also
-   glide diagonally up-right from the lane and lift on X − or Y +. The glide only previews
-   until lift. Or tap a paddle with a second finger, or tilt
-   about the tablet's horizontal edge past ±12° once per engagement. For H, continue up
-   from the lane to the gate and choose through the center rail. Lift in the detent or
-   return to the clutch scale and slide down to commit. The preview never sends input;
-   R needs a deliberate separate-finger tap or a swipe down the rightmost lane from the
-   center rail. A selected
-   gear remains held until you select another detent, fire RESET, leave the mode or lose the
-   link. Select N between gear assignments so the previous gear is released. Leave Neutral unbound if WF2 has no Neutral
-   action; selecting N still releases the previous gear. If the game exposes only sequential
-   shift actions, use Paddles. Check Keyboard (digital) separately in a key tester; its HID
+   The right selector sits beside the vertical handbrake and works with or without clutch.
+   In Paddles, grab the central lever and push it up (+) or down (−); it returns to center
+   when released without sending Neutral. Alternatively, hold 100% clutch and tilt around
+   the tablet's horizontal edge past ±12° once per engagement. In H-Pattern, grab the knob,
+   follow the slots, and lift in a detent. Leaving the old detent releases its gear
+   immediately; lifting in the rail or between gears leaves the joystick in neutral.
+   Approach R down its own slot from the rail. Select the N detent explicitly if the game
+   exposes a Neutral binding; the previous gear is released either way. A latched gear also
+   clears on RESET, leaving the mode or losing the link. If the game exposes only sequential
+   actions, use Paddles. Check Keyboard (digital) separately in a key tester; its HID
    output is keyboard-only, even though the deck displays analog levels.
 3. **In-game or streamed:** verify with the game focused and any remote-play client in the
    path. This app is a Bluetooth HID joystick, not an Xbox/XInput bridge. If the client or

@@ -236,10 +236,10 @@ struct RacingSourceState: Sendable {
             var limit = 120
             var holdingRecovery = false
             var clutchLevel: UInt8 = 0
-            var shifterOpen = false
-            var shiftLaneActive = false
+            var clutchFull = false
+            var hKnob: CGPoint?
+            var sequentialTravel: CGFloat = 0
             var shiftConsumed = false
-            var paddleCandidate: WF2Region?
             var pitchReady = false
             var pitchDegrees = 0
         }
@@ -397,8 +397,7 @@ struct RacingSourceState: Sendable {
 
         func moveWF2Clutch(_ id: UUID, to point: CGPoint) {
             guard isWF2Active, wf2Route == .analog else { return }
-            wf2.moveClutch(id, to: point, now: ProcessInfo.processInfo.systemUptime)
-            scheduleWF2Timing()
+            wf2.moveClutch(id, to: point)
             publishWF2()
         }
 
@@ -410,7 +409,8 @@ struct RacingSourceState: Sendable {
 
         func moveWF2AnalogShift(_ id: UUID, to point: CGPoint) {
             guard isWF2Active, wf2Route == .analog else { return }
-            wf2.moveAnalogShift(id, to: point)
+            wf2.moveAnalogShift(id, to: point, now: ProcessInfo.processInfo.systemUptime)
+            scheduleWF2Timing()
             publishWF2()
         }
 
@@ -489,9 +489,9 @@ struct RacingSourceState: Sendable {
             let display = WF2Display(
                 held: report, angle: Int(wf2.angle.rounded()), gear: wf2.gear,
                 gearCandidate: wf2.gearCandidate, limit: wf2.limit, holdingRecovery: wf2.holdingRecovery,
-                clutchLevel: wf2.clutchLevel, shifterOpen: wf2.shifterOpen,
-                shiftLaneActive: wf2.shiftLaneActive, shiftConsumed: wf2.shiftConsumed,
-                paddleCandidate: wf2.paddleCandidate, pitchReady: wf2.pitchReady, pitchDegrees: wf2.pitchDegrees
+                clutchLevel: wf2.clutchLevel, clutchFull: wf2.clutchFull, hKnob: wf2.hKnob,
+                sequentialTravel: wf2.sequentialTravel, shiftConsumed: wf2.shiftConsumed,
+                pitchReady: wf2.pitchReady, pitchDegrees: wf2.pitchDegrees
             )
             if wf2Display != display { wf2Display = display }
         }

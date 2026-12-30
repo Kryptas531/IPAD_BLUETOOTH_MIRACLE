@@ -85,6 +85,7 @@ struct KeyboardView: View {
             editor
                 #if os(iOS)
                     .navigationBarHidden(showsWF2)
+                    .statusBarHidden(showsWF2 && wf2LandscapeVisible && wf2Route == .analog)
                 #endif
         } else {
             NotConnectedView(icon: "keyboard", goToSetup: goToSetup)

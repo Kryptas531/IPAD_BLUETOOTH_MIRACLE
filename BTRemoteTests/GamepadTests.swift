@@ -986,12 +986,8 @@ struct GamepadTests {
 
         // WF2 Analog: the first left finger owns Y+, and the right pedal stays independent.
         let pad = WF2Layout(size: CGSize(width: 1200, height: 834), shifter: .paddles, analog: true)
-        let h = WF2Layout(size: pad.size, shifter: .hPattern, analog: true)
         func clutchPoint(_ percent: CGFloat, _ layout: WF2Layout = pad) -> CGPoint {
             CGPoint(x: layout.clutch.midX, y: layout.pedalMark(percent, for: .clutch))
-        }
-        func lanePoint(_ layout: WF2Layout = pad, dy: CGFloat = 0) -> CGPoint {
-            CGPoint(x: layout.shiftLane.midX, y: layout.pedalMark(1, for: .clutch) + dy * layout.scaleY)
         }
         let c0 = clutchPoint(0), cMid = clutchPoint(0.5), cFull = clutchPoint(1)
         let cEdge = CGPoint(x: cFull.x, y: cFull.y + 0.1)
@@ -1000,22 +996,38 @@ struct GamepadTests {
         for screen in [pad.size, CGSize(width: 1180, height: 820), CGSize(width: 1024, height: 680)] {
             for shifter in WF2Shifter.allCases {
                 let layout = WF2Layout(size: screen, shifter: shifter, analog: true)
-                let pedals: [(WF2Region, CGRect, CGFloat)] = [
-                    (.clutch, layout.clutch, 96), (.brake, layout.brake, 160), (.throttle, layout.throttle, 224)
+                let pedals: [(WF2Region, CGRect, CGFloat, CGFloat, CGFloat)] = [
+                    (.clutch, layout.clutch, 72, 96, 96), (.brake, layout.brake, 178, 96, 160),
+                    (.throttle, layout.throttle, 1110, 140, 224)
                 ]
-                expect(layout.clutch.maxX < layout.brake.minX && layout.brake.maxX < screen.width * 0.3
-                       && layout.throttle.minX > screen.width * 0.79, "clutch/brake at left grip, throttle at right grip")
-                expect(layout.shiftLane.maxX < layout.clutch.minX && layout.gatePanel.maxY < layout.brake.minY,
-                       "gate and shift lane do not overlap pedal targets")
-                expect(layout.gatePanel.intersection(layout.clutch).isNull, "H selection is separate from the clutch pad")
-                expectEqual(layout.region(at: lanePoint(layout), shifterOpen: true), nil, "only an owned clutch finger can arm the lane")
-                for (region, frame, travel) in pedals {
+                expectEqual(layout.gatePanel, layout.rect(900, 412, 226, 168), "right selector dimensions")
+                expectEqual(layout.analogHandbrake, layout.rect(1126, 412, 58, 168), "vertical handbrake touches selector edge")
+                expectEqual(layout.region(at: middle(layout.analogHandbrake)), .handbrake, "B is a separate region")
+                expectEqual(layout.region(at: layout.point(CGPoint(x: 36, y: 495))), nil, "there is no left shift strip")
+                expectEqual(layout.region(at: layout.point(layout.sequentialCenter)),
+                            shifter == .paddles ? .sequential : .gate, "right selector is always targetable")
+                expectEqual(layout.sequentialCenter, CGPoint(x: 1039, y: 495), "sequential design center")
+                expectClose(layout.gateRail.midY / layout.scaleY, 495, 1e-9, "rail shares the sequential centerline")
+                for (gear, x, y): (WF2Gear, CGFloat, CGFloat) in [
+                    (.first, 931, 442), (.second, 931, 548), (.third, 985, 442), (.fourth, 985, 548),
+                    (.fifth, 1039, 442), (.sixth, 1039, 548), (.neutral, 1093, 442), (.reverse, 1093, 548)
+                ] {
+                    let point = layout.designPoint(middle(layout.gear(gear)))
+                    expectClose(point.x, x, 1e-9, "gear center column")
+                    expectClose(point.y, y, 1e-9, "gear center row")
+                    expectEqual(layout.detent(at: layout.point(CGPoint(x: x, y: y))), gear, "gear hit agrees with artwork")
+                }
+                for (region, frame, x, width, travel) in pedals {
                     let zero = layout.pedalMark(0, for: region), full = layout.pedalMark(1, for: region)
-                    expectClose(zero / layout.scaleY, 650, 1e-9, "all analog scales share an inset baseline")
+                    expectClose(frame.midX / layout.scaleX, x, 1e-9, "pedal center")
+                    expectClose(frame.width / layout.scaleX, width, 1e-9, "pedal width")
+                    expectClose(frame.maxY / layout.scaleY, 400, 1e-9, "card does not extend below y=400")
+                    expect(!frame.intersects(layout.gatePanel) && !frame.intersects(layout.analogHandbrake),
+                           "pedals are clear of right selector and B")
+                    expectClose(zero / layout.scaleY, 374, 1e-9, "all analog scales share an inset baseline")
                     expectClose((zero - full) / layout.scaleY, travel, 1e-9, "each analog axis has its own travel")
-                    expect(screen.height - zero > 100 * layout.scaleY, "0% is away from bottom edge")
-                    expectEqual(layout.region(at: CGPoint(x: frame.midX, y: zero), shifterOpen: true), region, "0% is hittable")
-                    expectEqual(layout.region(at: CGPoint(x: frame.midX, y: full), shifterOpen: true), region, "100% is hittable")
+                    expectEqual(layout.region(at: CGPoint(x: frame.midX, y: zero)), region, "0% is hittable")
+                    expectEqual(layout.region(at: CGPoint(x: frame.midX, y: full)), region, "100% is hittable")
                     expectEqual(layout.pedalLevel(at: zero, for: region), 0, "visible zero is no pedal")
                     expectEqual(layout.pedalLevel(at: full, for: region), 255, "visible full is full pedal")
                     expect(layout.pedalLevel(at: full + 0.01, for: region) < 255, "full cannot round up below the top tick")
@@ -1026,11 +1038,6 @@ struct GamepadTests {
                 }
             }
         }
-        expectEqual(h.region(at: middle(h.throttle), shifterOpen: true), .throttle, "opening H leaves right gas available")
-        expectEqual(pad.region(at: middle(pad.shiftUp)), nil, "no sequential target before full clutch")
-        expectEqual(pad.region(at: middle(pad.shiftUp), shifterOpen: true), .up, "sequential target opens at full")
-        expectEqual(h.region(at: middle(h.gear(.second)), shifterOpen: true), .gate, "compact H gate is on the left")
-
         var pedalOwners = WF2Input()
         for (id, region, frame) in [(brakeID, WF2Region.brake, pad.brake), (gasID, .throttle, pad.throttle)] {
             let atZero = CGPoint(x: frame.midX, y: pad.pedalMark(0, for: region))
@@ -1044,7 +1051,10 @@ struct GamepadTests {
         pedalOwners.move(brakeID, to: pad.region(at: crossing), level: pad.pedalLevel(at: crossing.y, for: .brake))
         expectEqual(pedalOwners.report, GamepadReport(lt: pad.pedalLevel(at: crossing.y, for: .brake)),
                     "brake owner crosses the gas pad using only the brake scale")
-        let aboveGas = middle(pad.analogHandbrake)
+        let handbrakePoint = middle(pad.analogHandbrake)
+        pedalOwners.move(gasID, to: pad.region(at: handbrakePoint), level: pad.pedalLevel(at: handbrakePoint.y, for: .throttle))
+        expectEqual(pedalOwners.report, GamepadReport(lt: pad.pedalLevel(at: crossing.y, for: .brake)), "crossing to the handbrake releases the pedal without holding B")
+        let aboveGas = CGPoint(x: handbrakePoint.x, y: 120)
         pedalOwners.move(gasID, to: pad.region(at: aboveGas), level: pad.pedalLevel(at: aboveGas.y, for: .throttle))
         expectEqual(pedalOwners.report, GamepadReport(lt: pad.pedalLevel(at: crossing.y, for: .brake), rt: 255),
                     "throttle owner clamps at full, never acquires the handbrake")
@@ -1054,82 +1064,112 @@ struct GamepadTests {
         var analog = WF2Input()
         analog.beginClutch(clutchID, at: c0, layout: pad, pitchSign: 1)
         analog.beginClutch(another, at: c0, layout: pad, pitchSign: 1)
-        analog.moveClutch(another, to: cFull, now: 1)
+        analog.moveClutch(another, to: cFull)
         _ = analog.begin(gasID, in: .throttle, level: 189, now: 1)
         _ = analog.begin(brakeID, in: .brake, level: 81, now: 1)
         expectEqual(analog.report.ly, 0, "touch-down and competing touch cannot depress clutch")
-        analog.moveClutch(clutchID, to: cMid, now: 1)
+        analog.moveClutch(clutchID, to: cMid)
         expectEqual(analog.clutchLevel, 127, "vertical midpoint gives intermediate input")
         expectEqual(Array(analog.report.data), [0, 0, 63, 0, 0, 81, 189, 0], "Y+, brake and throttle transmit simultaneously without a digital clutch")
-        analog.beginAnalogShift(shift, at: middle(pad.shiftUp), layout: pad)
-        analog.finishAnalogTouches([shift], lifts: [shift: middle(pad.shiftUp)], now: 1)
-        expectEqual(analog.report.buttons, [], "touch on a closed shifter cannot shift")
-        analog.moveClutch(clutchID, to: cEdge, now: 1)
-        expect(!analog.shifterOpen && analog.report.ly < 127, "just before detent does not reach full")
-        analog.moveClutch(clutchID, to: cFull, now: 1)
-        expect(analog.shifterOpen && analog.report.ly == 127, "max and immediate shifter open coincide")
-        analog.moveClutch(clutchID, to: lanePoint(), now: 1)
-        analog.moveClutch(clutchID, to: middle(pad.shiftDown), now: 1)
-        expectEqual(analog.report.buttons, [], "one-finger paddle preview does not shift")
-        analog.moveClutch(clutchID, to: middle(pad.shiftUp), now: 1)
-        analog.finishAnalogTouches([clutchID], lifts: [clutchID: middle(pad.shiftUp)], now: 2)
-        expectEqual(analog.report.buttons, [.wf2ShiftUp], "only the lift's sequential direction fires")
-        expectEqual(analog.report.ly, 127, "clutch stays full during the shift pulse")
-        analog.advanceTiming(now: 2.1)
-        expect(analog.report.buttons.contains(.wf2ShiftUp), "pulse persists before its deadline")
-        analog.advanceTiming(now: 2.121)
-        analog.advanceTiming(now: 2.196)
-        expect(analog.report.ly > 0 && analog.report.ly < 127 && analog.report.buttons.isEmpty,
-               "pulse clears before smooth clutch return finishes")
-        analog.advanceTiming(now: 2.30)
+        analog.moveClutch(clutchID, to: cEdge)
+        expect(!analog.clutchFull && analog.report.ly < 127, "just before detent does not reach full")
+        analog.moveClutch(clutchID, to: cFull)
+        expect(analog.clutchFull && analog.report.ly == 127, "the top tick reaches the full clutch")
+        analog.moveClutch(clutchID, to: CGPoint(x: pad.analogHandbrake.midX, y: cMid.y))
+        expectEqual(analog.report, GamepadReport(ly: 63, lt: 81, rt: 189),
+                    "clutch follows vertical position off-card without acquiring B")
+        analog.finishAnalogTouches([clutchID], lifts: [clutchID: cMid], now: 2)
+        analog.advanceTiming(now: 2.075)
+        expect(analog.report.ly > 0 && analog.report.ly < 63, "clutch release ramps smoothly")
+        analog.advanceTiming(now: 2.151)
         expectEqual(analog.report, GamepadReport(lt: 81, rt: 189), "clutch return releases only Y+")
+        expectEqual(pad.pedalLevel(at: pad.pedalMark(0, for: .throttle) - 35, for: .throttle),
+                    6, "long throttle stroke retains low-end resolution")
 
-        var analogGate = WF2Input()
-        analogGate.beginClutch(clutchID, at: c0, layout: h, pitchSign: 1)
-        analogGate.moveClutch(clutchID, to: cFull, now: 1)
-        let third = middle(h.gear(.third)), fourth = middle(h.gear(.fourth))
-        let rail = CGPoint(x: third.x, y: h.gateRail.midY)
-        let reverse = middle(h.gear(.reverse))
-        analogGate.moveClutch(clutchID, to: rail, now: 1)
-        analogGate.moveClutch(clutchID, to: third, now: 1)
-        expectEqual(analogGate.gearCandidate, nil, "an upward clutch swipe without lateral entry cannot select a gear")
-        analogGate.moveClutch(clutchID, to: cFull, now: 1)
-        analogGate.moveClutch(clutchID, to: lanePoint(h), now: 1)
-        analogGate.moveClutch(clutchID, to: rail, now: 1)
-        analogGate.moveClutch(clutchID, to: third, now: 1)
-        expectEqual(analogGate.gearCandidate, .third, "one finger previews a compact H detent")
-        analogGate.moveClutch(clutchID, to: fourth, now: 1)
-        expectEqual(analogGate.gear, nil, "no crossed H detent is emitted")
-        analogGate.finishAnalogTouches([clutchID], lifts: [clutchID: fourth], now: 3)
-        expectEqual(analogGate.report.wf2Gear, .fourth, "only landing gear latches")
-        expectEqual(analogGate.report.ly, 127, "gear is transmitted before clutch return")
-        analogGate.advanceTiming(now: 3.2)
-        expectEqual(analogGate.report, GamepadReport(wf2Gear: .fourth), "gear remains latched after release")
-        analogGate.beginClutch(clutchID, at: c0, layout: h, pitchSign: 1)
-        analogGate.moveClutch(clutchID, to: cFull, now: 1)
-        analogGate.moveClutch(clutchID, to: lanePoint(h), now: 1)
-        analogGate.moveClutch(clutchID, to: reverse, now: 1)
-        analogGate.finishAnalogTouches([clutchID], lifts: [clutchID: reverse], now: 4)
-        expectEqual(analogGate.gear, .fourth, "entering reverse from outside is not a deliberate reverse tap")
-        analogGate.advanceTiming(now: 4.2)
-        analogGate.beginClutch(clutchID, at: c0, layout: h, pitchSign: 1)
-        analogGate.moveClutch(clutchID, to: cFull, now: 1)
-        analogGate.beginAnalogShift(shift, at: reverse, layout: h)
-        analogGate.finishAnalogTouches([shift, clutchID], lifts: [shift: reverse, clutchID: cFull], now: 5)
-        expectEqual(analogGate.gear, .reverse, "deliberate second-finger reverse tap commits before simultaneous clutch lift")
-        analogGate.advanceTiming(now: 5.2)
-        analogGate.beginClutch(clutchID, at: c0, layout: h, pitchSign: 1)
-        analogGate.moveClutch(clutchID, to: cFull, now: 1)
-        analogGate.beginAnalogShift(shift, at: third, layout: h)
-        analogGate.finishAnalogTouches([clutchID, shift], lifts: [:], now: 6)
-        expectEqual(analogGate.report, GamepadReport(wf2Gear: .reverse), "touch cancellation drops the axis immediately without overwriting a latched gear")
+        for screen in [pad.size, CGSize(width: 1180, height: 820)] {
+            let h = WF2Layout(size: screen, shifter: .hPattern, analog: true)
+            let pickup = h.point(h.sequentialCenter)
+            func at(_ gear: WF2Gear) -> CGPoint { middle(h.gear(gear)) }
+            func rail(_ gear: WF2Gear) -> CGPoint { CGPoint(x: at(gear).x, y: h.gateRail.midY) }
+
+            // All eight detents use the same rule, including explicit N (usage 14).
+            for gear in WF2Gear.allCases {
+                var input = WF2Input()
+                input.beginAnalogShift(shift, at: pickup, layout: h)
+                input.moveAnalogShift(shift, to: rail(gear), now: 3)
+                expectClose(Double(input.hKnob?.x ?? 0), WF2Layout.analogDetentCenter(gear).x, 1e-9, "knob follows rail")
+                expectEqual(input.hKnob?.y, 495, "knob is centered vertically on the rail")
+                input.moveAnalogShift(shift, to: at(gear), now: 3)
+                expectEqual(input.gearCandidate, gear, "valid path previews the destination")
+                expectEqual(input.report, .zero, "preview alone sends no gear or clutch")
+                input.finishAnalogTouches([shift], lifts: [shift: at(gear)], now: 3)
+                expectEqual(input.report.wf2Gear, gear, "lift latches only the destination")
+                expectEqual(input.hKnob, WF2Layout.analogDetentCenter(gear), "latched knob parks in the detent")
+                input.beginAnalogShift(shift, at: at(gear), layout: h)
+                input.finishAnalogTouches([shift], lifts: [shift: at(gear)], now: 3)
+                expectEqual(input.report.wf2Gear, gear, "pickup and release without movement retains the latched detent")
+            }
+
+            var input = WF2Input()
+            input.beginAnalogShift(shift, at: at(.reverse), layout: h)
+            input.finishAnalogTouches([shift], lifts: [shift: at(.reverse)], now: 4)
+            expectEqual(input.report, .zero, "R cannot engage by tapping its label")
+            input.beginAnalogShift(shift, at: pickup, layout: h)
+            input.moveAnalogShift(shift, to: at(.reverse), now: 4)
+            expectEqual(input.gearCandidate, nil, "diagonal shortcut cannot engage reverse")
+            input.finishAnalogTouches([shift], lifts: [shift: at(.reverse)], now: 4)
+            expectEqual(input.report, .zero, "invalid reverse lift stays neutral")
+
+            let hand = UUID()
+            _ = input.begin(hand, in: .handbrake, now: 4)
+            _ = input.begin(gasID, in: .throttle, level: 171, now: 4)
+            input.beginClutch(clutchID, at: clutchPoint(0.5, h), layout: h, pitchSign: 1)
+            input.beginAnalogShift(shift, at: pickup, layout: h)
+            input.beginAnalogShift(another, at: pickup, layout: h)
+            input.moveAnalogShift(another, to: at(.sixth), now: 4)
+            expectEqual(input.gearCandidate, nil, "second finger cannot move the H knob")
+            input.moveAnalogShift(shift, to: rail(.fourth), now: 4)
+            input.moveAnalogShift(shift, to: at(.fourth), now: 4)
+            input.finishAnalogTouches([shift], lifts: [shift: at(.fourth)], now: 4)
+            expectEqual(input.report, GamepadReport(buttons: [.wf2Handbrake], ly: 63, rt: 171, wf2Gear: .fourth),
+                        "gear, clutch, throttle and handbrake are independent")
+            input.beginAnalogShift(shift, at: at(.fourth), layout: h)
+            let leaving = h.point(CGPoint(x: 985, y: 534))
+            input.moveAnalogShift(shift, to: leaving, now: 4)
+            expectEqual(input.report, GamepadReport(buttons: [.wf2Handbrake], ly: 63, rt: 171),
+                        "leave the detent and release only the gear immediately")
+            expectClose(Double(input.hKnob?.y ?? 0), 534, 1e-9, "knob follows the finger between detents")
+            input.moveAnalogShift(shift, to: at(.reverse), now: 4)
+            expectEqual(input.gearCandidate, nil, "lower slot cannot hop straight across to reverse")
+            expectEqual(input.hKnob?.x, 985, "the knob stays in its slot until the rail")
+            input.finishAnalogTouches([shift], lifts: [shift: at(.reverse)], now: 4)
+            expectEqual(input.report.wf2Gear, nil, "invalid lift after leaving a gear stays neutral")
+
+            input.beginAnalogShift(shift, at: pickup, layout: h)
+            input.moveAnalogShift(shift, to: at(.fifth), now: 4)
+            input.finishAnalogTouches([shift], lifts: [shift: at(.fifth)], now: 4)
+            input.beginAnalogShift(shift, at: at(.fifth), layout: h)
+            input.moveAnalogShift(shift, to: pickup, now: 4)
+            input.finishAnalogTouches([shift, clutchID], lifts: [shift: pickup], now: 4)
+            expectEqual(input.report, GamepadReport(buttons: [.wf2Handbrake], rt: 171),
+                        "rail lift leaves neutral, and simultaneous clutch cancel releases only Y+")
+
+            input.beginAnalogShift(shift, at: pickup, layout: h)
+            input.moveAnalogShift(shift, to: at(.fifth), now: 4)
+            input.finishAnalogTouches([shift], lifts: [:], now: 4)
+            expectEqual(input.report.wf2Gear, nil, "cancel never commits a preview")
+            input.beginAnalogShift(shift, at: pickup, layout: h)
+            input.moveAnalogShift(shift, to: at(.fifth), now: 4)
+            input.finishAnalogTouches([shift], lifts: [shift: h.point(CGPoint(x: 1039, y: 600))], now: 4)
+            expectEqual(input.report.wf2Gear, nil, "lift beyond gate never latches")
+        }
 
         var pitched = WF2Input()
         let pose = quaternion(0, 0, 1, degrees: 55)
         func tilt(_ degrees: Double) -> RacingQuaternion { multiply(pose, quaternion(0, 1, 0, degrees: degrees)) }
         pitched.updateSteering(pose)
         pitched.beginClutch(clutchID, at: c0, layout: pad, pitchSign: 1)
-        pitched.moveClutch(clutchID, to: cFull, now: 1)
+        pitched.moveClutch(clutchID, to: cFull)
         pitched.updateClutchPitch(pose, now: 7)
         expect(pitched.pitchReady, "pitch is centered relative to the current pose")
         let pureSteering = multiply(pose, quaternion(0, 0, 1, degrees: 88))
@@ -1148,7 +1188,7 @@ struct GamepadTests {
         pitched.finishAnalogTouches([clutchID], lifts: [:], now: 7.3)
         expectEqual(pitched.report.ly, 0, "pitch-cycle cancel has no release tail")
         pitched.beginClutch(clutchID, at: c0, layout: pad, pitchSign: -1)
-        pitched.moveClutch(clutchID, to: cFull, now: 1)
+        pitched.moveClutch(clutchID, to: cFull)
         pitched.updateClutchPitch(pureSteering, now: 8)
         pitched.updateClutchPitch(multiply(pureSteering, quaternion(0, 1, 0, degrees: 15)), now: 8)
         expectEqual(pitched.report.buttons, [.wf2ShiftDown], "other landscape orientation reverses the device axis")
@@ -1163,7 +1203,7 @@ struct GamepadTests {
                 var input = WF2Input()
                 input.updateSteering(pose)
                 input.beginClutch(clutchID, at: c0, layout: pad, pitchSign: 1)
-                input.moveClutch(clutchID, to: cFull, now: 10)
+                input.moveClutch(clutchID, to: cFull)
                 input.updateClutchPitch(pose, now: 10)
                 input.updateSteering(steered)
                 input.updateClutchPitch(steered, now: 10.01)
@@ -1182,7 +1222,7 @@ struct GamepadTests {
             var rolled = WF2Input()
             rolled.updateSteering(pose)
             rolled.beginClutch(clutchID, at: c0, layout: pad, pitchSign: 1)
-            rolled.moveClutch(clutchID, to: cFull, now: 11)
+            rolled.moveClutch(clutchID, to: cFull)
             rolled.updateClutchPitch(pose, now: 11)
             rolled.updateSteering(steered)
             rolled.updateClutchPitch(steered, now: 11.01)
@@ -1195,196 +1235,74 @@ struct GamepadTests {
             }
         }
 
-        // Replay intermediate touch samples, not just the final paddle coordinate.
         for screen in [pad.size, CGSize(width: 1180, height: 820)] {
             let layout = WF2Layout(size: screen, shifter: .paddles, analog: true)
-            let zero = clutchPoint(0, layout), full = clutchPoint(1, layout)
-            for (target, region, button) in [
-                (layout.shiftDown, WF2Region.down, GamepadButtons.wf2ShiftDown),
-                (layout.shiftUp, .up, .wf2ShiftUp),
-            ] {
-                for startX in [layout.shiftLane.minX + 4 * layout.scaleX, layout.shiftLane.midX,
-                               layout.shiftLane.maxX - 8 * layout.scaleX] {
-                    var stroke = WF2Input()
-                    stroke.beginClutch(clutchID, at: zero, layout: layout, pitchSign: 1)
-                    stroke.moveClutch(clutchID, to: full, now: 10)
-                    let start = CGPoint(x: startX, y: full.y)
-                    for step in 1...30 {
-                        let x = full.x + (start.x - full.x) * CGFloat(step) / 30
-                        stroke.moveClutch(clutchID, to: CGPoint(x: x, y: full.y), now: 10)
-                    }
-                    expect(stroke.shiftLaneActive, "continuous leftward entry arms the lane")
-                    let end = middle(target)
-                    // At step 24 from the strip center toward X, this is about (51, 530).
-                    var pulses: [GamepadButtons] = []
-                    for step in 1...183 {
-                        let t = CGFloat(step) / 183
-                        let p = CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
-                        stroke.moveClutch(clutchID, to: p, now: 10 + Double(step) * 0.001)
-                        if !stroke.report.buttons.isEmpty { pulses.append(stroke.report.buttons) }
-                        stroke.advanceTiming(now: 10 + Double(step) * 0.001)
-                    }
-                    expect(pulses.isEmpty, "continuous reach to \(region) never fires before lift")
-                    expectEqual(stroke.report, GamepadReport(ly: 127), "continuous reach to \(region) keeps clutch full")
-                    expectEqual(stroke.paddleCandidate, region, "continuous reach previews only the destination")
-                    stroke.finishAnalogTouches([clutchID], lifts: [clutchID: end], now: 10.2)
-                    expectEqual(stroke.report, GamepadReport(buttons: [button], ly: 127), "lift sends only \(region)")
-                }
+            let center = layout.sequentialCenter
+            func stroke(_ dy: CGFloat) -> CGPoint { layout.point(CGPoint(x: center.x, y: center.y + dy)) }
+            for (direction, sign): (GamepadButtons, CGFloat) in [(.wf2ShiftUp, -1), (.wf2ShiftDown, 1)] {
+                var input = WF2Input()
+                input.beginAnalogShift(shift, at: stroke(0), layout: layout)
+                input.moveAnalogShift(shift, to: stroke(19 * sign), now: 12)
+                expectEqual(input.report, .zero, "shallow pull is silent")
+                expectClose(input.sequentialTravel, 19 * sign, 1e-9, "sequential follows vertical travel")
+                input.moveAnalogShift(shift, to: stroke(30 * sign), now: 12)
+                expectEqual(input.report, GamepadReport(buttons: direction), "full pull fires with no clutch")
+                input.beginClutch(clutchID, at: clutchPoint(0.5, layout), layout: layout, pitchSign: 1)
+                expectEqual(input.report, GamepadReport(buttons: direction, ly: 63), "manual pulse does not block clutch acquire")
+                input.finishAnalogTouches([clutchID], lifts: [:], now: 12)
+                expectEqual(input.report, GamepadReport(buttons: direction), "clutch cancellation leaves the manual pulse alone")
+                input.advanceTiming(now: 12.121)
+                input.moveAnalogShift(shift, to: stroke(-30 * sign), now: 12.2)
+                expectEqual(input.report, .zero, "one shift per pull even if dragged the opposite way")
+                input.finishAnalogTouches([shift], lifts: [shift: stroke(-30 * sign)], now: 12.2)
+                expectEqual(input.sequentialTravel, 0, "lever returns to center on lift")
+
+                input.beginAnalogShift(shift, at: stroke(0), layout: layout)
+                input.moveAnalogShift(shift, to: stroke(30 * sign), now: 13)
+                input.finishAnalogTouches([shift], lifts: [shift: stroke(30 * sign)], now: 13)
+                expectEqual(input.sequentialTravel, 0, "lever springs back during a live pulse")
+                expectEqual(input.report, GamepadReport(buttons: direction), "spring return is silent; only shift is emitted")
+                input.advanceTiming(now: 13.121)
+                expectEqual(input.report, .zero, "pulse expires cleanly")
+
+                input.beginAnalogShift(shift, at: stroke(0), layout: layout)
+                input.finishAnalogTouches([shift], lifts: [shift: stroke(30 * sign)], now: 14)
+                expectEqual(input.report, .zero, "lift alone is not a live pull")
             }
         }
-
-        // The exact same down swipe only shifts after a distinct, full-clutch lateral entry.
-        for screen in [pad.size, CGSize(width: 1180, height: 820)] {
-            let layout = WF2Layout(size: screen, shifter: .paddles, analog: true)
-            let zero = clutchPoint(0, layout), full = clutchPoint(1, layout), mid = clutchPoint(0.5, layout)
-            for (dy, button) in [(-24.0, GamepadButtons.wf2ShiftUp), (24.0, .wf2ShiftDown)] {
-                var swipe = WF2Input()
-                let deadzone = lanePoint(layout, dy: dy < 0 ? -23 : 23)
-                let trigger = lanePoint(layout, dy: dy < 0 ? -24.01 : 24.01)
-                swipe.beginClutch(clutchID, at: zero, layout: layout, pitchSign: 1)
-                swipe.moveClutch(clutchID, to: full, now: 10)
-                for step in 1...24 {
-                    let y = full.y + (trigger.y - full.y) * CGFloat(step) / 24
-                    swipe.moveClutch(clutchID, to: CGPoint(x: full.x, y: y), now: 10)
-                }
-                expectEqual(swipe.report.buttons, [], "same vertical motion on the clutch cannot shift")
-                expectEqual(swipe.shifterOpen, dy < 0, "down closes the shifter; up clamps at full")
-                swipe.moveClutch(clutchID, to: full, now: 10)
-                swipe.moveClutch(clutchID, to: lanePoint(layout), now: 10)
-                expect(swipe.shiftLaneActive && swipe.report.buttons.isEmpty, "lateral entry arms without sending a command")
-                for step in 1...23 {
-                    let y = full.y + (deadzone.y - full.y) * CGFloat(step) / 23
-                    let jitter = (step.isMultiple(of: 2) ? -1.5 : 1.5) * layout.scaleX
-                    swipe.moveClutch(clutchID, to: CGPoint(x: deadzone.x + jitter, y: y), now: 10)
-                }
-                expectEqual(swipe.report.buttons, [], "lane stroke must clear its deadzone")
-                swipe.moveClutch(clutchID, to: trigger, now: 10)
-                expectEqual(swipe.report.buttons, [button], "stroke in lane sends the intended direction without lift")
-                expectEqual(swipe.report.ly, 127, "lane stroke holds full clutch")
-                swipe.moveClutch(clutchID, to: mid, now: 10.05)
-                expectEqual(swipe.report.ly, 63, "back to pedal and down gives manual release even during the pulse")
-                swipe.moveClutch(clutchID, to: full, now: 10.08)
-                swipe.advanceTiming(now: 10.13)
-                swipe.moveClutch(clutchID, to: lanePoint(layout), now: 10.14)
-                swipe.moveClutch(clutchID, to: trigger, now: 10.14)
-                expectEqual(swipe.report.buttons, [], "partial return cannot rearm a shift")
-                swipe.moveClutch(clutchID, to: zero, now: 10.16)
-                expectEqual(swipe.report.ly, 0, "same owner returns to zero before lifting")
-                expect(!swipe.shifterOpen && !swipe.needsTiming, "manual zero closes shifter without a release timer")
-                swipe.moveClutch(clutchID, to: full, now: 10.17)
-                swipe.moveClutch(clutchID, to: lanePoint(layout), now: 10.18)
-                swipe.moveClutch(clutchID, to: trigger, now: 10.18)
-                expectEqual(swipe.report.buttons, [button], "fresh full engagement shifts on the same touch")
-                swipe.finishAnalogTouches([clutchID], lifts: [clutchID: trigger], now: 10.19)
-                swipe.advanceTiming(now: 10.31)
-                swipe.advanceTiming(now: 10.47)
-                expectEqual(swipe.report, .zero, "lift after a swipe preserves the pulse and lift fallback")
-            }
-        }
-
-        var manual = WF2Input()
-        manual.beginClutch(clutchID, at: c0, layout: pad, pitchSign: 1)
-        var seenY = Set<Int8>()
-        for hundredth in 0...1000 {
-            manual.moveClutch(clutchID, to: clutchPoint(CGFloat(hundredth) / 1000), now: 11)
-            seenY.insert(manual.report.ly)
-        }
-        expectEqual(seenY, Set((0...127).map(Int8.init)), "full pedal travel reaches every positive Y value")
-        manual.moveClutch(clutchID, to: lanePoint(dy: 24), now: 11)
-        expect(!manual.shiftLaneActive && manual.report.buttons.isEmpty && manual.report.ly < 127,
-               "a diagonal fall into the lane cannot arm or shift")
-        manual.moveClutch(clutchID, to: lanePoint(dy: -24), now: 11)
-        manual.moveClutch(clutchID, to: lanePoint(dy: 24), now: 11)
-        expect(!manual.shiftLaneActive && manual.report.buttons.isEmpty, "vertical path within the lane has no lateral full entry")
-        manual.moveClutch(clutchID, to: cFull, now: 11)
-        manual.moveClutch(clutchID, to: lanePoint(), now: 11)
-        manual.moveClutch(clutchID, to: CGPoint(x: lanePoint().x + 5, y: cFull.y + 12), now: 11)
-        manual.moveClutch(clutchID, to: lanePoint(dy: 30), now: 11)
-        expectEqual(manual.report.buttons, [], "a rightward turn inside the lane permanently disarms the live swipe")
-        manual.moveClutch(clutchID, to: cMid, now: 11)
-        manual.moveClutch(clutchID, to: cFull, now: 11)
-        manual.moveClutch(clutchID, to: lanePoint(), now: 11)
-        manual.moveClutch(clutchID, to: CGPoint(x: pad.shiftLane.maxX + 2, y: cFull.y + 12), now: 11)
-        manual.moveClutch(clutchID, to: lanePoint(dy: 30), now: 11)
-        expectEqual(manual.report.buttons, [], "exiting and re-entering the swipe lane cannot turn into a shift")
-        manual.moveClutch(clutchID, to: cMid, now: 11)
-        expectEqual(manual.report.ly, 63, "downward travel is analog even when no shift happened")
-        manual.moveClutch(clutchID, to: clutchPoint(0.15), now: 111)
-        expect(manual.report.ly > 0 && manual.report.ly < 63, "manual release follows position, not elapsed time")
-        manual.moveClutch(clutchID, to: c0, now: 111)
-        expectEqual(manual.report, .zero, "unshifted return rests at zero without lift or a shift pulse")
-        manual.moveClutch(clutchID, to: cFull, now: 111)
-        manual.moveClutch(clutchID, to: lanePoint(), now: 111)
-        manual.finishAnalogTouches([clutchID], lifts: [clutchID: lanePoint(dy: 24)], now: 111)
-        expectEqual(manual.report.buttons, [], "a final lift coordinate alone does not trigger a live stroke")
-
-        var separatePaddle = WF2Input()
-        separatePaddle.beginClutch(clutchID, at: c0, layout: pad, pitchSign: 1)
-        separatePaddle.moveClutch(clutchID, to: cFull, now: 12)
-        separatePaddle.beginAnalogShift(shift, at: middle(pad.shiftDown), layout: pad)
-        separatePaddle.moveClutch(clutchID, to: lanePoint(), now: 12)
-        separatePaddle.moveClutch(clutchID, to: lanePoint(dy: -24), now: 12)
-        separatePaddle.finishAnalogTouches([shift], lifts: [shift: middle(pad.shiftDown)], now: 12)
-        expectEqual(separatePaddle.report.buttons, [.wf2ShiftDown], "separate paddle owner wins over the clutch stroke")
-        separatePaddle.moveClutch(clutchID, to: cMid, now: 12.05)
-        separatePaddle.advanceTiming(now: 12.13)
-        expectEqual(separatePaddle.report, GamepadReport(ly: 63), "separate paddle lift leaves manual clutch ownership intact")
-
-        var manualGate = WF2Input()
-        manualGate.beginClutch(clutchID, at: c0, layout: h, pitchSign: 1)
-        manualGate.moveClutch(clutchID, to: cFull, now: 13)
-        manualGate.moveClutch(clutchID, to: cMid, now: 13)
-        expectEqual(manualGate.report, GamepadReport(ly: 63), "H clutch returns even without a selection")
-        manualGate.moveClutch(clutchID, to: c0, now: 13)
-        manualGate.moveClutch(clutchID, to: cFull, now: 13)
-        for point in [lanePoint(h), rail, third, fourth, CGPoint(x: fourth.x, y: h.gatePanel.maxY + 20), cFull] {
-            manualGate.moveClutch(clutchID, to: point, now: 13)
-            expectEqual(manualGate.report, GamepadReport(ly: 127), "preview and departure do not emit an intermediate gear")
-        }
-        manualGate.moveClutch(clutchID, to: cMid, now: 13)
-        expectEqual(manualGate.report, GamepadReport(ly: 63, wf2Gear: .fourth), "deliberate vertical return commits only the chosen gear")
-        manualGate.moveClutch(clutchID, to: c0, now: 13)
-        expectEqual(manualGate.report, GamepadReport(wf2Gear: .fourth), "H clutch reaches zero without lift and retains the selection")
-        manualGate.moveClutch(clutchID, to: cFull, now: 13)
-        for point in [lanePoint(h), rail, fourth, reverse, CGPoint(x: reverse.x, y: h.gatePanel.maxY + 12), cMid, c0] {
-            manualGate.moveClutch(clutchID, to: point, now: 13)
-            expectEqual(manualGate.gear, .fourth, "H return after crossing into invalid reverse cannot send a gear")
-        }
-        manualGate.moveClutch(clutchID, to: cFull, now: 13)
-        let reverseRail = CGPoint(x: reverse.x, y: rail.y)
-        let emptyRail = CGPoint(x: reverse.x - 40, y: rail.y)
-        expectEqual(h.detent(at: emptyRail), nil, "rail discard fixture must not be the neutral detent")
-        for point in [lanePoint(h), reverseRail, reverse, emptyRail, cMid, c0] {
-            manualGate.moveClutch(clutchID, to: point, now: 13)
-            expectEqual(manualGate.gear, .fourth, "return via the rail discards a previously valid reverse preview")
-        }
-        manualGate.moveClutch(clutchID, to: cFull, now: 13)
-        for point in [lanePoint(h), reverseRail, reverse, CGPoint(x: reverse.x, y: h.gatePanel.maxY + 12), cMid, c0] {
-            manualGate.moveClutch(clutchID, to: point, now: 13)
-        }
-        expectEqual(manualGate.report, GamepadReport(wf2Gear: .reverse), "a deliberate reverse lane selection can commit on manual return")
-
-        manualGate.moveClutch(clutchID, to: cFull, now: 13)
-        let belowGate = CGPoint(x: fourth.x, y: h.gatePanel.maxY + 12)
-        for point in [lanePoint(h), rail, fourth, belowGate] { manualGate.moveClutch(clutchID, to: point, now: 13) }
-        manualGate.finishAnalogTouches([clutchID], lifts: [clutchID: belowGate], now: 13)
-        expectEqual(manualGate.gear, .reverse, "lift outside the gate is not a deliberate return to the pedal")
+        var simultaneous = WF2Input()
+        let stick = pad.point(pad.sequentialCenter)
+        simultaneous.updateSteering(pose)
+        simultaneous.beginClutch(clutchID, at: cFull, layout: pad, pitchSign: 1)
+        simultaneous.updateClutchPitch(pose, now: 14)
+        simultaneous.beginAnalogShift(shift, at: stick, layout: pad)
+        simultaneous.updateSteering(tilt(15))
+        simultaneous.updateClutchPitch(tilt(15), now: 14)
+        expectEqual(simultaneous.report.buttons, [], "manual ownership suppresses a simultaneous pitch")
+        simultaneous.moveAnalogShift(shift, to: CGPoint(x: stick.x, y: stick.y + 28), now: 14)
+        expectEqual(simultaneous.report.buttons, [.wf2ShiftDown], "only the independent manual shift fires")
+        simultaneous.finishAnalogTouches([shift], lifts: [:], now: 14)
+        expectEqual(simultaneous.report, GamepadReport(ly: 127), "lever cancel clears its pulse but not the clutch")
+        simultaneous.updateClutchPitch(tilt(15), now: 14)
+        expect(simultaneous.pitchReady, "pitch can rearm around the current pose after a manual gesture")
+        simultaneous.updateClutchPitch(tilt(30), now: 14)
+        expectEqual(simultaneous.report.buttons, [.wf2ShiftUp], "alternative pitch remains available")
 
         var manualPitch = WF2Input()
         manualPitch.updateSteering(pose)
         manualPitch.beginClutch(clutchID, at: c0, layout: pad, pitchSign: 1)
-        manualPitch.moveClutch(clutchID, to: cFull, now: 14)
+        manualPitch.moveClutch(clutchID, to: cFull)
         manualPitch.updateClutchPitch(pose, now: 14)
         manualPitch.updateClutchPitch(tilt(15), now: 14)
         manualPitch.updateSteering(pureSteering)
         _ = manualPitch.begin(gasID, in: .throttle, level: 233, now: 14)
-        manualPitch.moveClutch(clutchID, to: cMid, now: 14.05)
+        manualPitch.moveClutch(clutchID, to: cMid)
         expectEqual(manualPitch.report, GamepadReport(buttons: [.wf2ShiftUp], lx: -93, ly: 63, rt: 233),
                     "manual return works after pitch without disturbing steering or throttle")
-        manualPitch.moveClutch(clutchID, to: c0, now: 14.06)
+        manualPitch.moveClutch(clutchID, to: c0)
         manualPitch.advanceTiming(now: 14.13)
         expectEqual(manualPitch.report, GamepadReport(lx: -93, rt: 233), "pitch pulse expires at manual zero without a release tail")
-        manualPitch.moveClutch(clutchID, to: cFull, now: 14.14)
+        manualPitch.moveClutch(clutchID, to: cFull)
         manualPitch.recenter()
         manualPitch.updateClutchPitch(pureSteering, now: 14.15)
         expect(manualPitch.pitchReady && manualPitch.pitchDegrees == 0 && manualPitch.report.lx == 0,
