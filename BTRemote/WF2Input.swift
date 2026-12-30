@@ -71,6 +71,13 @@ struct WF2Layout: Equatable {
     var scaleY: CGFloat { size.height / Self.designHeight }
     var scale: CGFloat { min(scaleX, scaleY) }
     let shifter: WF2Shifter
+    let analog: Bool
+
+    init(size: CGSize, shifter: WF2Shifter, analog: Bool = false) {
+        self.size = size
+        self.shifter = shifter
+        self.analog = analog
+    }
 
     func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
         CGRect(x: x * scaleX, y: y * scaleY, width: w * scaleX, height: h * scaleY)
@@ -81,13 +88,35 @@ struct WF2Layout: Equatable {
     var leftStrip: CGRect { rect(20, 293, 350, 102) }
     var handbrake: CGRect { rect(830, 293, 230, 102) }
     var rearView: CGRect { rect(1074, 293, 106, 102) }
-    var brake: CGRect { rect(20, 411, 350, 402) }
-    var throttle: CGRect { rect(830, 411, 350, 402) }
+    var brake: CGRect { analog ? rect(20, 331, 350, 482) : rect(20, 411, 350, 402) }
+    var throttle: CGRect { analog ? rect(830, 331, 350, 482) : rect(830, 411, 350, 402) }
+    var clutch: CGRect { analog ? rect(20, 228, 350, 87) : (shifter == .paddles ? leftStrip : leftTop) }
+    var gatePanel: CGRect { analog ? rect(20, 84, 350, 135) : rightTop }
+    var shiftDown: CGRect { analog ? rect(20, 103, 169, 116) : leftTop }
+    var shiftUp: CGRect { analog ? rect(201, 103, 169, 116) : rightTop }
+    var analogHandbrake: CGRect { rect(830, 213, 230, 102) }
+    var analogRearView: CGRect { rect(1074, 213, 106, 102) }
+    var pedalZero: CGFloat { analog ? 735 : 770 }
+    var pedalFull: CGFloat { analog ? 457 : 549 }
+
     var recovery: CGRect { rect(607, 747, 207, 66) }
     var recenter: CGRect { rect(386, 747, 207, 66) }
 
     func gear(_ gear: WF2Gear) -> CGRect {
-        switch gear {
+        if analog {
+            let (column, y): (CGFloat, CGFloat) = switch gear {
+            case .first: (0, 91)
+            case .second: (0, 170)
+            case .third: (1, 91)
+            case .fourth: (1, 170)
+            case .fifth: (2, 91)
+            case .sixth: (2, 170)
+            case .neutral: (3, 127)
+            case .reverse: (3, 170)
+            }
+            return rect(41 + 82 * column, y, 60, 43)
+        }
+        return switch gear {
         case .first: rect(851, 94, 60, 60)
         case .second: rect(851, 207, 60, 60)
         case .third: rect(933, 94, 60, 60)
@@ -99,18 +128,29 @@ struct WF2Layout: Equatable {
         }
     }
 
-    var gateRail: CGRect { rect(851, 164, 306, 34) }
+    var gateRail: CGRect { analog ? rect(41, 136, 306, 32) : rect(851, 164, 306, 34) }
 
     func detent(at point: CGPoint) -> WF2Gear? {
         WF2Gear.allCases.first { gear($0).contains(point) }
     }
 
-    func region(at point: CGPoint) -> WF2Region? {
+    func shiftRegion(at point: CGPoint) -> WF2Region? {
+        if shifter == .hPattern { return gatePanel.contains(point) ? .gate : nil }
+        if shiftDown.contains(point) { return .down }
+        if shiftUp.contains(point) { return .up }
+        return nil
+    }
+
+    func region(at point: CGPoint, shifterOpen: Bool = false) -> WF2Region? {
         if brake.contains(point) { return .brake }
         if throttle.contains(point) { return .throttle }
-        if handbrake.contains(point) { return .handbrake }
-        if rearView.contains(point) { return .rearView }
+        if (analog ? analogHandbrake : handbrake).contains(point) { return .handbrake }
+        if (analog ? analogRearView : rearView).contains(point) { return .rearView }
         if recovery.contains(point) { return .recovery }
+        if analog {
+            if clutch.contains(point) { return .clutch }
+            return shifterOpen ? shiftRegion(at: point) : nil
+        }
         switch shifter {
         case .paddles:
             if leftTop.contains(point) { return .down }
@@ -124,10 +164,22 @@ struct WF2Layout: Equatable {
     }
 
     func pedalLevel(at y: CGFloat) -> UInt8 {
-        let travel = 221 * scaleY
+        let travel = (pedalZero - pedalFull) * scaleY
         guard travel > 0, y.isFinite else { return 0 }
-        let normalized = max(0, min(1, (770 * scaleY - y) / travel))
-        return UInt8((normalized * 255).rounded())
+        let normalized = max(0, min(1, (pedalZero * scaleY - y) / travel))
+        return UInt8((normalized * (analog ? normalized : 1) * 255).rounded())
+    }
+
+    func pedalMark(_ percent: CGFloat) -> CGFloat {
+        let fraction = analog ? sqrt(percent) : percent
+        return (pedalZero - (pedalZero - pedalFull) * fraction) * scaleY
+    }
+
+    func clutchLevel(from origin: CGPoint, to point: CGPoint) -> UInt8 {
+        guard scaleX > 0, point.x.isFinite else { return 0 }
+        let travel = (point.x - origin.x) / scaleX
+        // Do not round up to full before the real 70-point detent.
+        return UInt8((max(0, min(1, (travel - 4) / 66)) * 255).rounded(.down))
     }
 }
 
@@ -138,17 +190,18 @@ private struct WF2GateGesture {
     let layout: WF2Layout
     private(set) var candidate: WF2Gear?
     private var previous: CGPoint
-    private var isTap = true
+    private var isTap: Bool
     private var crossedRail = false
     private var isInvalid = false
     private var inReverseLane = false
 
-    init(id: UUID, point: CGPoint, layout: WF2Layout) {
+    init(id: UUID, point: CGPoint, layout: WF2Layout, allowTap: Bool = true) {
         self.id = id
         start = point
         previous = point
         self.layout = layout
-        candidate = layout.detent(at: point)
+        isTap = allowTap
+        candidate = allowTap ? layout.detent(at: point) : nil
         crossedRail = layout.gateRail.contains(point)
     }
 
@@ -165,7 +218,7 @@ private struct WF2GateGesture {
             return previous.x + (point.x - previous.x) * (y - previous.y) / (point.y - previous.y)
         }
 
-        if !layout.rightTop.contains(point) {
+        if !layout.gatePanel.contains(point) {
             // Leaving the panel invalidates the entire gesture; a new touch can try again.
             candidate = nil
             isInvalid = true
@@ -212,6 +265,29 @@ struct WF2Input {
     private var physicalAngle = 0.0
     private(set) var limit = 120
     private var gate: WF2GateGesture?
+    private struct Clutch {
+        let id: UUID
+        let origin: CGPoint
+        let layout: WF2Layout
+        let pitchSign: Double
+        var full = false
+        var consumed = false
+        var pitchCenter: RacingQuaternion?
+        var pitchArmed = false
+    }
+
+    private var clutch: Clutch?
+    private var paddle: (id: UUID, region: WF2Region?)?
+    private var pulse: (region: WF2Region, until: TimeInterval)?
+    private var release: (level: UInt8, start: TimeInterval)?
+    private(set) var clutchLevel: UInt8 = 0
+    private(set) var pitchDegrees: Int = 0
+    var shifterOpen: Bool { clutch?.full == true }
+    var shiftConsumed: Bool { clutch?.consumed == true }
+    var pitchReady: Bool { clutch?.pitchArmed == true && clutch?.consumed == false && paddle == nil }
+    var paddleCandidate: WF2Region? { paddle?.region }
+    var needsTiming: Bool { release != nil || pulse != nil }
+
     private(set) var gear: WF2Gear?
     var gearCandidate: WF2Gear? { gate?.candidate }
     var angle: Double { max(-Double(limit), min(Double(limit), physicalAngle)) }
@@ -231,6 +307,9 @@ struct WF2Input {
             default: break
             }
         }
+        // The existing neutral-centered Y field stays at zero when this deck releases it.
+        report.ly = Int8(Int(clutchLevel) * 127 / 255)
+        if let pulse { report.buttons.insert(pulse.region == .up ? .wf2ShiftUp : .wf2ShiftDown) }
         if recovery?.fired == true { report.buttons.insert(.wf2Reset) }
         return report
     }
@@ -252,7 +331,7 @@ struct WF2Input {
     }
 
     mutating func beginGate(_ id: UUID, at point: CGPoint, layout: WF2Layout) {
-        guard gate == nil, layout.shifter == .hPattern, layout.rightTop.contains(point) else { return }
+        guard gate == nil, layout.shifter == .hPattern, layout.gatePanel.contains(point) else { return }
         gate = WF2GateGesture(id: id, point: point, layout: layout)
     }
 
@@ -266,6 +345,126 @@ struct WF2Input {
         gate?.move(to: point)
         if let selected = gate?.candidate { gear = selected }
         gate = nil
+    }
+
+    mutating func beginClutch(_ id: UUID, at point: CGPoint, layout: WF2Layout, pitchSign: Double) {
+        guard layout.analog, layout.clutch.contains(point), clutch == nil, !needsTiming else { return }
+        clutch = Clutch(id: id, origin: point, layout: layout, pitchSign: pitchSign)
+        clutchLevel = 0
+    }
+
+    mutating func moveClutch(_ id: UUID, to point: CGPoint) {
+        guard var held = clutch, held.id == id else { return }
+        if !held.full {
+            clutchLevel = held.layout.clutchLevel(from: held.origin, to: point)
+            guard clutchLevel == 255 else { return }
+            held.full = true
+            held.pitchCenter = currentPose
+            clutch = held
+        }
+        guard !held.consumed else { return }
+        let selection = held.layout.shiftRegion(at: point)
+        if held.layout.shifter == .hPattern {
+            if gate?.id == id { moveGate(id, to: point) }
+            else if selection == .gate, gate == nil {
+                gate = WF2GateGesture(id: id, point: point, layout: held.layout, allowTap: false)
+            }
+        } else if gate == nil, paddle == nil || paddle?.id == id {
+            if selection == .up || selection == .down { paddle = (id, selection) }
+            else if paddle?.id == id { paddle?.region = nil }
+        }
+    }
+
+    mutating func beginAnalogShift(_ id: UUID, at point: CGPoint, layout: WF2Layout) {
+        guard shifterOpen, clutch?.consumed == false, paddle == nil, gate == nil else { return }
+        switch layout.shiftRegion(at: point) {
+        case .gate: beginGate(id, at: point, layout: layout)
+        case .up: paddle = (id, .up)
+        case .down: paddle = (id, .down)
+        default: break
+        }
+    }
+
+    mutating func moveAnalogShift(_ id: UUID, to point: CGPoint) {
+        if gate?.id == id { moveGate(id, to: point) }
+        if paddle?.id == id, let layout = clutch?.layout {
+            let region = layout.shiftRegion(at: point)
+            paddle?.region = (region == .up || region == .down) ? region : nil
+        }
+    }
+
+    mutating func finishAnalogTouches(_ ids: [UUID], lifts: [UUID: CGPoint], now: TimeInterval) {
+        let clutchEnded = clutch.map { ids.contains($0.id) } ?? false
+        let clutchCancelled = clutchEnded && clutch.flatMap { lifts[$0.id] } == nil
+        // Commit a lift before processing same-event release of the clutch. Cancel never commits.
+        if !clutchCancelled, shifterOpen, clutch?.consumed == false {
+            if let id = gate?.id, let point = lifts[id] {
+                gate?.move(to: point)
+                if let selected = gate?.candidate {
+                    gear = selected
+                    clutch?.consumed = true
+                }
+            } else if let id = paddle?.id, let point = lifts[id] {
+                moveAnalogShift(id, to: point)
+                if let region = paddle?.region { fireShift(region, now: now) }
+            }
+        }
+        if let id = paddle?.id, ids.contains(id) { paddle = nil }
+        end(ids)
+        if clutchEnded {
+            clutch = nil
+            gate = nil
+            paddle = nil
+            pitchDegrees = 0
+            if clutchCancelled {
+                release = nil
+                pulse = nil
+                clutchLevel = 0
+            } else if pulse == nil, clutchLevel > 0 {
+                release = (clutchLevel, now)
+            }
+        }
+    }
+
+    private mutating func fireShift(_ direction: WF2Region, now: TimeInterval) {
+        guard shifterOpen, clutch?.consumed == false else { return }
+        pulse = (direction, now + 0.12)
+        clutch?.consumed = true
+    }
+
+    mutating func advanceTiming(now: TimeInterval) {
+        if let pulse, now >= pulse.until {
+            self.pulse = nil
+            if clutch == nil { release = (clutchLevel, now) }
+        }
+        guard let release else { return }
+        let t = min(1, max(0, (now - release.start) / 0.15))
+        clutchLevel = UInt8((Double(release.level) * (1 - t * t * (3 - 2 * t))).rounded())
+        if t == 1 { self.release = nil }
+    }
+
+    mutating func updateClutchPitch(_ pose: RacingQuaternion, now: TimeInterval) {
+        guard var held = clutch, held.full, held.layout.shifter == .paddles,
+              !held.consumed, paddle == nil else { return }
+        let center = held.pitchCenter ?? pose
+        held.pitchCenter = center
+
+        // Relative attitude (center⁻¹ × pose). Remove the screen-normal twist;
+        // landscape pitch is the swing about the device's portrait Y axis.
+        let w = center.w * pose.w + center.x * pose.x + center.y * pose.y + center.z * pose.z
+        let x = center.w * pose.x - center.x * pose.w - center.y * pose.z + center.z * pose.y
+        let y = center.w * pose.y - center.y * pose.w - center.z * pose.x + center.x * pose.z
+        let z = center.w * pose.z - center.z * pose.w - center.x * pose.y + center.y * pose.x
+        let twist = hypot(w, z)
+        guard twist.isFinite, twist > 1e-9 else { return }
+        let pitch = held.pitchSign * 2 * atan2((y * w + x * z) / twist, twist) * 180 / .pi
+        guard pitch.isFinite else { return }
+        pitchDegrees = Int(pitch.rounded())
+        if abs(pitch) <= 3 { held.pitchArmed = true }
+        clutch = held
+        if held.pitchArmed, abs(pitch) >= 12 {
+            fireShift(pitch > 0 ? .up : .down, now: now)
+        }
     }
 
     /// Returns a deadline only when the touch acquired the sole recovery target.
@@ -307,6 +506,11 @@ struct WF2Input {
         guard let deadline = recoveryDeadline(for: id), now >= deadline else { return }
         recovery?.fired = true
         gate = nil
+        paddle = nil
+        if pulse != nil, clutch == nil { release = (clutchLevel, now) }
+        pulse = nil
+        // A reset cancels the selection; it does not drop an independently held clutch.
+        clutch?.consumed = true
         gear = nil
     }
 
@@ -333,6 +537,9 @@ struct WF2Input {
 
     mutating func recenter() {
         baseline = currentPose
+        clutch?.pitchCenter = currentPose
+        clutch?.pitchArmed = false
+        pitchDegrees = 0
         wrappedAngle = 0
         physicalAngle = 0
     }
@@ -344,9 +551,58 @@ struct WF2Input {
 
     mutating func neutralize() {
         holds.removeAll()
+        clutch = nil
+        pulse = nil
+        paddle = nil
+        release = nil
+        clutchLevel = 0
         recovery = nil
         gear = nil
         gate = nil
         clearSteering()
+    }
+}
+
+/// Wreckfest 2 Pino Main. Field layout corroborated by WF2_DSX PinoMainDecoder
+/// and moza-rev's packed Main/Engine and rpm_offsets_match_legacy_constants test.
+struct WF2RPM: Equatable {
+    static let port: UInt16 = 23123
+    static let packetSize = 1218
+
+    let rpm: Int32
+    let limiter: Int32
+    let redline: Int32
+
+    var fraction: Double? { limiter > 0 ? min(1, Double(rpm) / Double(limiter)) : nil }
+    var redlineFraction: Double? {
+        limiter > 0 && redline > 0 && redline <= limiter ? Double(redline) / Double(limiter) : nil
+    }
+
+    static func decode(_ bytes: [UInt8]) -> Self? {
+        guard bytes.count == packetSize, bytes[4] == 0 else { return nil }
+        func word(_ index: Int) -> UInt32 {
+            UInt32(bytes[index]) | UInt32(bytes[index + 1]) << 8
+                | UInt32(bytes[index + 2]) << 16 | UInt32(bytes[index + 3]) << 24
+        }
+        guard word(0) == 1_869_769_584 else { return nil }
+        let rpm = Int32(bitPattern: word(435))
+        let limiter = Int32(bitPattern: word(439))
+        let redline = Int32(bitPattern: word(443))
+        guard rpm >= 0, limiter >= 0, redline >= 0 else { return nil }
+        return Self(rpm: rpm, limiter: limiter, redline: redline)
+    }
+}
+
+struct WF2Telemetry {
+    static let freshness: TimeInterval = 1
+    private var last: (value: WF2RPM, time: TimeInterval)?
+
+    mutating func receive(_ bytes: [UInt8], now: TimeInterval) {
+        last = WF2RPM.decode(bytes).map { ($0, now) }
+    }
+
+    func rpm(at now: TimeInterval) -> WF2RPM? {
+        guard let last, now >= last.time, now - last.time < Self.freshness else { return nil }
+        return last.value
     }
 }

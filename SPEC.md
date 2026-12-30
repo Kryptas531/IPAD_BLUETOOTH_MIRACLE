@@ -496,7 +496,8 @@ layouts, separate from the pedals, handbrake and shift controls. Holdable contro
 feedback on their own targets; Reset keeps its 700 ms progress feedback.
 
 - **Pedals and ownership.** The vertical scale on each pedal maps absolute finger position
-  linearly from bottom (0%) to top (100%), independently and simultaneously; the finger belongs
+  from bottom (0%) to top (100%), independently and simultaneously. Analog uses a square curve
+  for low-end control and Keyboard retains its previous linear scale; each finger belongs
   to its originating target until end/cancel. Outside its scale, clamp to the nearest end.
   Handbrake is an independent hold target; sliding from throttle into that strip is still
   throttle only. Analog clutch owns one left finger: short inward travel sets 0–100%, and full travel

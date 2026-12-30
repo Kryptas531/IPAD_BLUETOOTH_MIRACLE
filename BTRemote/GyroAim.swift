@@ -226,6 +226,8 @@ struct RacingSourceState: Sendable {
         private var wf2LastGamepad = GamepadReport.zero
         private var wf2LastKeyboard = KeyboardReport.zero
 
+        private var wf2TimingTask: Task<Void, Never>?
+
         struct WF2Display: Equatable {
             var held = GamepadReport.zero
             var angle = 0
@@ -233,6 +235,12 @@ struct RacingSourceState: Sendable {
             var gearCandidate: WF2Gear?
             var limit = 120
             var holdingRecovery = false
+            var clutchLevel: UInt8 = 0
+            var shifterOpen = false
+            var shiftConsumed = false
+            var paddleCandidate: WF2Region?
+            var pitchReady = false
+            var pitchDegrees = 0
         }
 
         /// Fractional mouse counts left over from the previous sample. A 10 ms
@@ -295,6 +303,8 @@ struct RacingSourceState: Sendable {
             if isWF2Active {
                 isWF2Active = false
                 cancelWF2Recovery()
+                wf2TimingTask?.cancel()
+                wf2TimingTask = nil
                 if wf2LastGamepad != .zero { hid.sendGamepad(.zero) }
                 if wf2LastKeyboard != .zero { hid.sendKeyboard(.zero) }
                 wf2LastGamepad = .zero
@@ -378,6 +388,46 @@ struct RacingSourceState: Sendable {
             publishWF2()
         }
 
+        func beginWF2Clutch(_ id: UUID, at point: CGPoint, layout: WF2Layout, pitchSign: Double) {
+            guard isWF2Active, wf2Route == .analog else { return }
+            wf2.beginClutch(id, at: point, layout: layout, pitchSign: pitchSign)
+            publishWF2()
+        }
+
+        func moveWF2Clutch(_ id: UUID, to point: CGPoint) {
+            guard isWF2Active, wf2Route == .analog else { return }
+            wf2.moveClutch(id, to: point)
+            publishWF2()
+        }
+
+        func beginWF2AnalogShift(_ id: UUID, at point: CGPoint, layout: WF2Layout) {
+            guard isWF2Active, wf2Route == .analog else { return }
+            wf2.beginAnalogShift(id, at: point, layout: layout)
+            publishWF2()
+        }
+
+        func moveWF2AnalogShift(_ id: UUID, to point: CGPoint) {
+            guard isWF2Active, wf2Route == .analog else { return }
+            wf2.moveAnalogShift(id, to: point)
+            publishWF2()
+        }
+
+        private func scheduleWF2Timing() {
+            guard wf2.needsTiming, wf2TimingTask == nil else { return }
+            wf2TimingTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 12_000_000)
+                    guard !Task.isCancelled, let self, self.isWF2Active else { return }
+                    self.wf2.advanceTiming(now: ProcessInfo.processInfo.systemUptime)
+                    self.publishWF2()
+                    if !self.wf2.needsTiming {
+                        self.wf2TimingTask = nil
+                        return
+                    }
+                }
+            }
+        }
+
         func beginWF2Gate(_ id: UUID, at point: CGPoint, layout: WF2Layout) {
             guard isWF2Active else { return }
             wf2.beginGate(id, at: point, layout: layout)
@@ -393,8 +443,13 @@ struct RacingSourceState: Sendable {
         func endWF2Touches(_ ids: [UUID], gateLifts: [UUID: CGPoint]) {
             guard isWF2Active, !ids.isEmpty else { return }
             if ids.contains(where: { wf2.recoveryDeadline(for: $0) != nil }) { cancelWF2Recovery() }
-            for (id, point) in gateLifts { wf2.endGate(id, at: point) }
-            wf2.end(ids)
+            if wf2Route == .analog {
+                wf2.finishAnalogTouches(ids, lifts: gateLifts, now: ProcessInfo.processInfo.systemUptime)
+                scheduleWF2Timing()
+            } else {
+                for (id, point) in gateLifts { wf2.endGate(id, at: point) }
+                wf2.end(ids)
+            }
             publishWF2()
         }
 
@@ -431,7 +486,9 @@ struct RacingSourceState: Sendable {
             }
             let display = WF2Display(
                 held: report, angle: Int(wf2.angle.rounded()), gear: wf2.gear,
-                gearCandidate: wf2.gearCandidate, limit: wf2.limit, holdingRecovery: wf2.holdingRecovery
+                gearCandidate: wf2.gearCandidate, limit: wf2.limit, holdingRecovery: wf2.holdingRecovery,
+                clutchLevel: wf2.clutchLevel, shifterOpen: wf2.shifterOpen, shiftConsumed: wf2.shiftConsumed,
+                paddleCandidate: wf2.paddleCandidate, pitchReady: wf2.pitchReady, pitchDegrees: wf2.pitchDegrees
             )
             if wf2Display != display { wf2Display = display }
         }
@@ -513,6 +570,10 @@ struct RacingSourceState: Sendable {
             if isWF2Active {
                 guard isRunning, wf2.updateSteering(current) else { return }
                 if !isAvailable { isAvailable = true }
+                if wf2Route == .analog {
+                    wf2.updateClutchPitch(current, now: ProcessInfo.processInfo.systemUptime)
+                    scheduleWF2Timing()
+                }
                 publishWF2()
                 return
             }

@@ -48,8 +48,8 @@ Menu releases the controls, shows both HID subscriptions, and lets you explicitl
 **Keyboard (digital)**. It never switches modes or binds controls for you.
 
 1. **Windows first:** Run `joy.cpl` → select the iPad joystick → **Properties / Test**.
-   In Analog mode, check left/right steering, gradual travel and simultaneous brake/throttle,
-   and check buttons 1–14 below. Hold and release buttons together with the pedals. A green
+   In Analog mode, check left/right steering, clutch off/partial/full, and simultaneous
+   brake/throttle/clutch travel. Verify each assigned button below with the pedals held. A green
    gamepad status means subscription, not that Windows or WF2 processed a report. If no controller
    is listed, check pairing and the gamepad subscription; a keyboard-only pairing is not Analog.
    **If Windows shows fewer than 14 buttons after updating**, it may have cached the old HID
@@ -63,7 +63,8 @@ Menu releases the controls, shows both HID subscriptions, and lets you explicitl
    | --- | --- | --- |
    | Steer left/right | X / LX, signed | A / D (at 12% steering) |
    | Brake / throttle | Z / LT and Rz / RT, independent | S / W (at 25% pedal) |
-   | Handbrake (B) / RESET / clutch | HID buttons 1 / 2 / 3, respectively | Space / R / C |
+   | Clutch | Y+ / LY, 0…127; replace the previous button 3 clutch binding | C |
+   | Handbrake (B) / RESET | HID buttons 1 / 2 | Space / R |
    | Rear view (A), both layouts | HID button 4 | Disabled (no key) |
    | Paddles: shift down (X −) / up (Y +) | HID buttons 5 / 6; no parallel Q / E | Q / E |
    | Direct gears 1–6 / reverse | HID buttons 7–12 / 13, respectively | 1–6 / V |
@@ -71,9 +72,13 @@ Menu releases the controls, shows both HID subscriptions, and lets you explicitl
 
    These are transmitted inputs, **not verified WF2 defaults**. Windows may use different
    axis labels; identify each by moving only that control. Hold RESET for 0.7 s to bind it.
-   Analog sends no keyboard reports. Tap a detent or swipe through the center rail and lift
-   in the desired detent. The preview does not send input; R needs a direct tap or a swipe
-   down the rightmost lane from the center. A selected gear remains held until you select
+   Analog sends no keyboard reports. Slide inward on the left clutch to 100% to open the
+   shifter without taking your right finger off the throttle. Slide up and lift to select
+   a paddle or H detent, or use a second finger; the clutch stays full during selection.
+   In Paddles, a short tilt about the tablet's horizontal edge is an alternative: center
+   relative to engagement, then tilt past ±12°. Only one shift is sent per engagement.
+   The H preview never sends input; R needs a deliberate tap or a swipe down the rightmost
+   lane from the center rail. A selected gear remains held until you select
    another detent, fire RESET, or leave the mode or lose the link. Select N between gear
    assignments so the previous gear is released. Leave Neutral unbound if WF2 has no Neutral
    action; selecting N still releases the previous gear. If the game exposes only sequential
@@ -86,9 +91,22 @@ Menu releases the controls, shows both HID subscriptions, and lets you explicitl
    record the working axes/keys and the selected in-game device/profile. Do not infer a mapping
    from the device name or from the link badge.
 
-WF2 telemetry is not connected; speed, actual gear and RPM remain dashes, and shift LEDs remain
-unlit. The H-gate highlight only shows the deck selection. Steering and pedal levels are live
-local input indicators, not telemetry.
+### Optional live tachometer (WF2 on a PC on the same LAN)
+
+In `Documents/My Games/Wreckfest 2/<userid>/savegame/telemetry/config.json`, set an entry
+in `udp` to `"enabled": 1`, `"ip": "<iPad LAN IPv4 address>"`, and `"port": "23123"`
+(preserve the other entries and their settings). Use the iPad's current Wi‑Fi address as the
+destination, not `127.0.0.1` or a broadcast address, and load the game with this config.
+Keep WF2 open in the foreground on iPad. The deck only listens; no companion or pairing
+change is needed. A stale (1 second) or malformed Pino Main datagram clears the tachometer.
+Speed and actual gear stay dashes. H-gate selection and pedal indicators are local inputs.
+
+Sources: [Bugbear update](https://store.steampowered.com/news/app/1203190/view/501708794524336554),
+[WF2_DSX Pino decoder](https://github.com/SYSTEMATI0N/WF2_DSX/blob/main/src/Wf2Dsx.Core/PinoMainDecoder.cs),
+and [moza-rev Pino format](https://github.com/francisdb/moza-rev/blob/main/src/wreckfest.rs).
+WF2_DSX's config utility documents the UDP entry keys. The format sources agree on the Main signature,
+1,218-byte packet and little-endian engine RPM/limiter/redline fields. Live Wreckfest 2 → iPad UDP,
+Windows axis detection and on-device reach/tilt still need physical acceptance.
 
 ## Current limitations (brief)
 - The Win-key fix (`0bccedc`) + modifier hold / combined-keycap fix (`dbe36ab`) are built
