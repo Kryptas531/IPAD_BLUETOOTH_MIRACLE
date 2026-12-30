@@ -521,8 +521,9 @@ Reset keeps its 700 ms progress feedback.
   (default ±120°); these stops map to full −127/+127 LX on a linear curve. Unwrap around
   ±180° so the wheel doesn't flip at the seam. Recenter uses the latest pose and clears
   only steering. With no motion sample, steering is centered and unavailable.
-- **Analog H selector.** Gear centers are x=931/985/1039/1093, with top y=442
-  (1/3/5/N), bottom y=548 (2/4/6/R), and the transverse rail at y=495.
+- **Analog H selector.** Gear centers are x=962/1008/1054/1100, with top y=442
+  (1/3/5/N), bottom y=540 (2/4/6/R), and the transverse rail at y=495 between the
+  outer columns. The R detent stays inside the selector, separate from the adjacent B handbrake.
   Grab the knob and guide it along the slots. Leaving a latched detent immediately releases
   its button. Outside detents, or while previewing a new detent, the transmission is neutral
   (no gear button). Only lifting in a valid detent latches that gear; between detents, lift
