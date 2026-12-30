@@ -1101,6 +1101,45 @@ struct GamepadTests {
         pitched.advanceTiming(now: 9)
         expectEqual(pitched.report, .zero, "lifecycle drops pitch pulses and stale timers")
 
+        for turn in [-180.0, -65.0, 65.0, 180.0] {
+            let steered = multiply(pose, quaternion(0, 0, 1, degrees: turn))
+            for tiltDegrees in [-14, 14] {
+                let scenario = "steer \(turn)° then tilt \(tiltDegrees)° about the current device Y"
+                var input = WF2Input()
+                input.updateSteering(pose)
+                input.beginClutch(clutchID, at: c0, layout: pad, pitchSign: 1)
+                input.moveClutch(clutchID, to: cFull, now: 10)
+                input.updateClutchPitch(pose, now: 10)
+                input.updateSteering(steered)
+                input.updateClutchPitch(steered, now: 10.01)
+                expectEqual(input.pitchDegrees, 0, "pure steering leaves pitch at zero: \(scenario)")
+                expect(input.pitchReady, "pure steering leaves pitch armed: \(scenario)")
+                expectEqual(input.report.buttons, [], "pure steering does not shift: \(scenario)")
+
+                let tilted = multiply(steered, quaternion(0, 1, 0, degrees: Double(tiltDegrees)))
+                input.updateSteering(tilted)
+                input.updateClutchPitch(tilted, now: 10.02)
+                expectEqual(input.pitchDegrees, tiltDegrees, scenario)
+                expectEqual(input.report.buttons, tiltDegrees > 0 ? [.wf2ShiftUp] : [.wf2ShiftDown],
+                            "correct shift direction: \(scenario)")
+            }
+
+            var rolled = WF2Input()
+            rolled.updateSteering(pose)
+            rolled.beginClutch(clutchID, at: c0, layout: pad, pitchSign: 1)
+            rolled.moveClutch(clutchID, to: cFull, now: 11)
+            rolled.updateClutchPitch(pose, now: 11)
+            rolled.updateSteering(steered)
+            rolled.updateClutchPitch(steered, now: 11.01)
+            for roll in [-30.0, 30.0] {
+                let rolledPose = multiply(steered, quaternion(1, 0, 0, degrees: roll))
+                rolled.updateSteering(rolledPose)
+                rolled.updateClutchPitch(rolledPose, now: 11.02)
+                expectEqual(rolled.pitchDegrees, 0, "pure roll \(roll)° after steering \(turn)° leaves pitch at zero")
+                expectEqual(rolled.report.buttons, [], "pure roll \(roll)° after steering \(turn)° does not shift")
+            }
+        }
+
         // A straight stroke inside the clutch strip never hits either on-screen paddle.
         for (dy, button) in [(-24.0, GamepadButtons.wf2ShiftUp), (24.0, .wf2ShiftDown)] {
             var swipe = WF2Input()

@@ -289,7 +289,8 @@ struct WF2Input {
         var fullPoint: CGPoint?
         var verticalEligible = false
         var consumed = false
-        var pitchCenter: RacingQuaternion?
+        var previousPitchPose: RacingQuaternion?
+        var pitchAngle = 0.0
         var pitchArmed = false
     }
 
@@ -385,7 +386,7 @@ struct WF2Input {
             if level == 255 {
                 held.fullPoint = point
                 held.verticalEligible = true
-                held.pitchCenter = currentPose
+                held.previousPitchPose = currentPose
             }
         }
 
@@ -426,7 +427,8 @@ struct WF2Input {
             gate = nil
             paddle = nil
             held.fullPoint = nil
-            held.pitchCenter = nil
+            held.previousPitchPose = nil
+            held.pitchAngle = 0
             held.pitchArmed = false
             pitchDegrees = 0
             clutchLevel = level
@@ -510,19 +512,28 @@ struct WF2Input {
 
     mutating func updateClutchPitch(_ pose: RacingQuaternion, now: TimeInterval) {
         guard var held = clutch, held.fullPoint != nil, held.layout.shifter == .paddles,
-              !held.consumed, paddle == nil else { return }
-        let center = held.pitchCenter ?? pose
-        held.pitchCenter = center
+              !held.consumed else { return }
+        let previous = held.previousPitchPose ?? pose
 
-        // Relative attitude (center⁻¹ × pose). Remove the screen-normal twist;
-        // landscape pitch is the swing about the device's portrait Y axis.
-        let w = center.w * pose.w + center.x * pose.x + center.y * pose.y + center.z * pose.z
-        let x = center.w * pose.x - center.x * pose.w - center.y * pose.z + center.z * pose.y
-        let y = center.w * pose.y - center.y * pose.w - center.z * pose.x + center.x * pose.z
-        let z = center.w * pose.z - center.z * pose.w - center.x * pose.y + center.y * pose.x
-        let twist = hypot(w, z)
-        guard twist.isFinite, twist > 1e-9 else { return }
-        let pitch = held.pitchSign * 2 * atan2((y * w + x * z) / twist, twist) * 180 / .pi
+        // Accumulate the body-Y twist of previous⁻¹ × pose, not the swing relative
+        // to the engagement pose: steering rotates the device axes between samples.
+        let w = previous.w * pose.w + previous.x * pose.x + previous.y * pose.y + previous.z * pose.z
+        let y = previous.w * pose.y - previous.y * pose.w - previous.z * pose.x + previous.x * pose.z
+        let twist = hypot(w, y)
+        guard twist.isFinite else { return }
+        held.previousPitchPose = pose
+        // A 180° turn about X or Z has no resolvable Y twist. Advance the
+        // reference without adding pitch so the next sample uses the new axes.
+        if twist > 1e-9 {
+            let delta = (2 * atan2(y, w) * 180 / .pi).remainder(dividingBy: 360)
+            held.pitchAngle += delta
+        }
+        // Keep tracking while a spatial paddle is selected, but don't arm or fire.
+        guard paddle == nil else {
+            clutch = held
+            return
+        }
+        let pitch = held.pitchSign * held.pitchAngle
         guard pitch.isFinite else { return }
         pitchDegrees = Int(pitch.rounded())
         if abs(pitch) <= 3 { held.pitchArmed = true }
@@ -602,7 +613,8 @@ struct WF2Input {
 
     mutating func recenter() {
         baseline = currentPose
-        clutch?.pitchCenter = currentPose
+        clutch?.previousPitchPose = currentPose
+        clutch?.pitchAngle = 0
         clutch?.pitchArmed = false
         pitchDegrees = 0
         wrappedAngle = 0
