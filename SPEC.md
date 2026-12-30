@@ -46,7 +46,7 @@ Transport: **BLE HID over GATT only.** `BTRemote/LowEnergy/`: `HIDPeripheral.swi
 references, `*EncryptionRequired`, bootstrap report on subscribe; `sendMouse`/`sendKeyboard`/
 `sendConsumer`/`sendSystemControl`), `HIDProfile.swift` (UUIDs + 303-byte report map: the original 239 bytes plus the additive
 §5.2 gamepad block),
-`HIDReports.swift` (MouseReport, KeyboardReport 8 bytes, ConsumerReport, GamepadReport 7 bytes,
+`HIDReports.swift` (MouseReport, KeyboardReport 8 bytes, ConsumerReport, GamepadReport 8 bytes,
 Keycode enum),
 `HIDCentral.swift`.
 
@@ -313,7 +313,8 @@ neither `7be857e` nor those tests has been compiled or run on this Windows host 
   Do not conflate two different sizes: the **report map** declares each field's bit length
   (`Report Size` × `Report Count`), while the **characteristic value** carries whole bytes of
   `GamepadReport.data`. With the field widths above (1 byte buttons + 4 signed axis bytes + 2
-  unsigned trigger bytes) the payload is exactly **7 bytes** and byte-aligned.
+  unsigned trigger bytes) the original payload is seven bytes. §5.3 appends a gear-button byte;
+  the current payload is **8 bytes** and byte-aligned.
   Fields must use **standard Generic Desktop usages**, and the right stick must not be conflated with
   `Rz`: recommended arrangement is `lx` = X (0x30), `ly` = Y (0x31), `rx` = Rx (0x33), `ry` = Ry
   (0x34) — one standard axis pair per stick — with `lt` = Z (0x32) and `rt` = Rz (0x35) as the two
@@ -504,37 +505,38 @@ feedback on their own targets; Reset keeps its 700 ms progress feedback.
   (default ±120°); these stops map to full −127/+127 LX on a linear curve. Unwrap around
   ±180° so the wheel doesn't flip at the seam. Recenter uses the latest pose and clears
   only steering. With no motion sample, steering is centered and unavailable.
-- **Report paths and provisional bindings.** Default **Analog** uses existing gamepad Report
-  ID 7: X/LX steer, Z/LT brake, Rz/RT throttle, buttons 1/2/3 for handbrake (B), RESET
-  and clutch, button 4 for rear view (A), and buttons 5/6 for down (X −) / up (Y +) in
-  Paddles. Rear view and paddles hold from touch-down through release/cancellation, independently
-  of the axes and other controls. Analog sends no parallel Q/E, Space, R, C or rear-view
-  keyboard key for these controls. The H gate alone keeps the existing keyboard path under
-  Analog: detents hold exactly one of 1–6 or V (reverse) until changed. N releases the detent; it also sends N while touched for games that expose
-  a direct Neutral binding. H gate highlight is a local selection, not a real gear reading.
-  An explicit **Keyboard (digital)** fallback is available from Menu for hosts without a
-  gamepad subscription or games that don't use it. It sends A/D at or beyond 12% LX,
-  S/W at or above 25% of each pedal, Space/C/R for handbrake/clutch/reset, Q/E for
-  paddles, and the same H gate keys. Rear view is visibly disabled in Keyboard (digital)
-  and never sends a keyboard key. On-screen levels still show input position. The existing keyboard report
-  has six-key rollover; shift keys and drive controls take precedence over clutch/reset
-  if more than six keys are requested. Neither mode is a verified factory game mapping.
-  Never auto-switch or emulate XInput. Report ID 7 remains a Generic Desktop Game Pad
-  application (Usage 0x04); Button usages 1–6 have maximum/count 6 and two constant padding
-  bits. The seven-byte payload (no leading ID), Report Reference [7, 1], axes and all other
-  descriptor bytes are unchanged. Paired Windows hosts may cache the old three-button map;
-  if `joy.cpl` still shows three buttons, remove the BTRemote device in Windows Bluetooth
-  settings and pair again before binding. No other HID/BLE or companion changes are in scope.
-- **Connection and release.** Show whether the HID service is available, a host is active,
-  and gamepad input is subscribed; never claim the game acknowledged input. Analog sends
-  only with an active gamepad recipient; Analog paddles do not require a keyboard subscription.
-  Keyboard sends only with an active keyboard recipient (Report ID 2 or boot keyboard
-  input); Analog H gate keys require a host subscribed to both paths. Track Report ID as
-  well as characteristic UUID so unsubscribing one 0x2A4D report cannot discard a central
-  that still has another subscription. A subscription is not proof of receipt or binding. Unsubscription/link loss
-  or replacement, HID service loss, backgrounding, leaving GAME/landscape/deck and
-  opening local Menu or changing mode release both report paths, clear detents/timers,
-  and require fresh touches. No local routing state is carried across these boundaries.
+- **H gate.** One finger owns the gate independently of the pedals and other holds.
+  Tap a detent, or swipe through the central rail and lift in the target detent. Only a valid
+  lift changes the selection; crossing a detent in flight never sends it. A reverse swipe
+  must enter the dedicated rightmost lane from the rail; a deliberate tap on R is also valid.
+  Cancellation or a lift outside a valid detent leaves the previous selection alone. Show a
+  candidate separately from the latched detent. This is local input feedback, not telemetry.
+- **Report paths and provisional bindings.** Default **Analog** is joystick HID only, for
+  use with WF2's Wheel controls when recognized. It uses Report ID 7: X/LX steering,
+  Z/LT brake, Rz/RT throttle; buttons 1–6 are handbrake, RESET, clutch, rear view, shift down
+  and shift up. Direct gear 1–6, R, N are individual button usages 7–14, respectively.
+  A successful selection latches exactly one gear button, including explicit N, across touch
+  release until the next selection. Initial or reset neutral has no gear button held; explicit
+  N always releases the previous gear, and its usage is optional to bind if the game exposes
+  Neutral. Triggering the 700 ms RESET clears the gear and any in-flight gate selection,
+  without clearing independent holds or steering. Analog never sends keyboard reports.
+  **Keyboard (digital)** is a separate, explicit fallback; it sends only keyboard reports:
+  A/D at or beyond 12% LX, S/W at or above 25% pedal, Space/C/R for handbrake/clutch/reset,
+  Q/E for paddles, and 1–6 or V for a held gear. Explicit N releases the previous gear and
+  is optional to bind. Rear view is disabled. Shift and drive inputs retain precedence in
+  the keyboard's six-key rollover. Neither mode is a verified factory game mapping.
+  Never auto-switch or emulate XInput. Keep the Generic Desktop Game Pad Application Usage
+  (0x04), Report Reference [7, 1], bytes 0–6 (including padding), and other descriptors
+  unchanged. Append one byte (usage 7 in its least significant bit, 14 in its most
+  significant bit) to the ID 7 report, no leading report ID. If Windows has cached the old
+  map, remove the Bluetooth pairing and pair again before binding in the game.
+- **Connection and release.** Show HID availability, active host and selected route's input
+  subscription. Analog needs only the gamepad recipient; Keyboard needs a keyboard
+  recipient (Report ID 2 or boot input). Continue tracking Report ID as well as characteristic
+  UUID. Change or loss of the selected route's recipients, HID service loss, backgrounding,
+  leaving GAME/landscape/deck, opening Menu or changing mode release the route, clear the
+  latch, gate gesture and timers, and require fresh touches. Do not replay held input on
+  reconnection. Subscription does not confirm report receipt or game binding.
 - **Keyboard backpressure.** Report ID 2 and Boot Keyboard Input retain one latest state per
   subscribed recipient independently of each other and of unrelated notifications. If a send is
   rejected, retry the latest pending state on readiness, including after repeated rejections; an
@@ -549,11 +551,12 @@ feedback on their own targets; Reset keeps its 700 ms progress feedback.
   Paddles/H-Pattern PNGs plus the labels and rear-view target specified above; verify sign, full
   lock at every limit, simultaneous independent holds/releases, detent, and Reset timing/lifecycle.
   In a controller tester verify A/B/X/Y as buttons 4/1/5/6 and RESET/clutch as 2/3; verify
-  Analog paddles work without a keyboard subscription and produce no keyboard shift events.
-  Verify H gate and Digital keys in keyboard capture and that rear view produces no keyboard
-  key. Only then bind and verify in WF2.
+  all Analog controls work with only a gamepad subscription and produce no keyboard events.
+  Verify gear buttons 7–14, one-finger gate transitions, reverse protection, latch and cleanup.
+  Verify Digital separately in keyboard capture with no gamepad output. Only then bind the
+  axes and available buttons under WF2 Wheel controls and verify in game.
   A subscribed gamepad is not necessarily usable by WF2 or a cloud/remote-play client;
-  failure of host enumeration, mixed input or direct gear bindings is a physical blocker
+  failure of host enumeration, Wheel recognition or direct gear bindings is a physical blocker
   to report, not grounds for a silent transport rewrite.
 
 ## 6. MEASURED facts
