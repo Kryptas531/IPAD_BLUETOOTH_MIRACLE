@@ -76,9 +76,10 @@ Menu releases the controls, shows both HID subscriptions, and lets you explicitl
    clutch and brake under the left thumb, throttle on the right. Start on the shared 0%
    line, slide up to apply and down to release without lifting. The clutch has the shortest
    stroke; the brake is longer and the throttle longest.
-   At 100% clutch, slide left into the separate shift lane. In Paddles, swipe up (+) or
+   At 100% clutch, slide left into the separate shift lane. In Paddles, swipe straight up (+) or
    down (−) in that lane; down on the clutch scale always releases instead. You can also
-   lift on a paddle after entering the lane, tap a paddle with a second finger, or tilt
+   glide diagonally up-right from the lane and lift on X − or Y +. The glide only previews
+   until lift. Or tap a paddle with a second finger, or tilt
    about the tablet's horizontal edge past ±12° once per engagement. For H, continue up
    from the lane to the gate and choose through the center rail. Lift in the detent or
    return to the clutch scale and slide down to commit. The preview never sends input;

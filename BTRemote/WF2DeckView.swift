@@ -311,7 +311,7 @@
 
         private func analogShiftHint(_ l: WF2Layout) -> some View {
             let hint = state.shiftConsumed ? "SHIFT SENT  /  BACK TO PEDAL, ↓ RELEASE"
-                : state.shiftLaneActive ? (shifter == .paddles ? "↑ UPSHIFT  /  ↓ DOWNSHIFT" : "↑ TO H GATE  /  FOLLOW THE RAIL")
+                : state.shiftLaneActive ? (shifter == .paddles ? "SWIPE ↑ + / ↓ −   •   OR GLIDE RIGHT AND LIFT" : "↑ TO H GATE  /  FOLLOW THE RAIL")
                 : "↑ APPLY  /  ↓ RELEASE  /  AT 100%, SLIDE LEFT TO SHIFT"
             return VStack(spacing: 5 * l.scale) {
                 Text(hint)
@@ -770,7 +770,7 @@
                     } else {
                         Text("Bind A/D, S/W, Space/C/R and Q/E. H-Pattern: 1–6 / V; N is optional. Rear view is disabled.")
                     }
-                    Text("Analog: slide in to 100%. Paddles: swipe straight up (+) or down (−). H: select through the rail, then return and slide out, or lift in the detent. Slide out on the clutch to release without lifting.\nSubscription does not confirm a game binding.")
+                    Text("Analog: slide up to 100%, then left into the shift lane. Paddles: swipe straight up (+) or down (−) in the lane, or glide diagonally up-right and lift on X − / Y +. H: follow the rail, then lift in the detent or return to the clutch. Slide down the clutch scale to release.\nSubscription does not confirm a game binding.")
                     HStack {
                         Button("Resume", action: resume).tint(WF2Color.green)
                         Button("Exit WF2", action: exit)

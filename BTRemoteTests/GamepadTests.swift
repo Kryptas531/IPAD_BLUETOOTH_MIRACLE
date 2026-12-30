@@ -1195,6 +1195,44 @@ struct GamepadTests {
             }
         }
 
+        // Replay intermediate touch samples, not just the final paddle coordinate.
+        for screen in [pad.size, CGSize(width: 1180, height: 820)] {
+            let layout = WF2Layout(size: screen, shifter: .paddles, analog: true)
+            let zero = clutchPoint(0, layout), full = clutchPoint(1, layout)
+            for (target, region, button) in [
+                (layout.shiftDown, WF2Region.down, GamepadButtons.wf2ShiftDown),
+                (layout.shiftUp, .up, .wf2ShiftUp),
+            ] {
+                for startX in [layout.shiftLane.minX + 4 * layout.scaleX, layout.shiftLane.midX,
+                               layout.shiftLane.maxX - 8 * layout.scaleX] {
+                    var stroke = WF2Input()
+                    stroke.beginClutch(clutchID, at: zero, layout: layout, pitchSign: 1)
+                    stroke.moveClutch(clutchID, to: full, now: 10)
+                    let start = CGPoint(x: startX, y: full.y)
+                    for step in 1...30 {
+                        let x = full.x + (start.x - full.x) * CGFloat(step) / 30
+                        stroke.moveClutch(clutchID, to: CGPoint(x: x, y: full.y), now: 10)
+                    }
+                    expect(stroke.shiftLaneActive, "continuous leftward entry arms the lane")
+                    let end = middle(target)
+                    // At step 24 from the strip center toward X, this is about (51, 530).
+                    var pulses: [GamepadButtons] = []
+                    for step in 1...183 {
+                        let t = CGFloat(step) / 183
+                        let p = CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
+                        stroke.moveClutch(clutchID, to: p, now: 10 + Double(step) * 0.001)
+                        if !stroke.report.buttons.isEmpty { pulses.append(stroke.report.buttons) }
+                        stroke.advanceTiming(now: 10 + Double(step) * 0.001)
+                    }
+                    expect(pulses.isEmpty, "continuous reach to \(region) never fires before lift")
+                    expectEqual(stroke.report, GamepadReport(ly: 127), "continuous reach to \(region) keeps clutch full")
+                    expectEqual(stroke.paddleCandidate, region, "continuous reach previews only the destination")
+                    stroke.finishAnalogTouches([clutchID], lifts: [clutchID: end], now: 10.2)
+                    expectEqual(stroke.report, GamepadReport(buttons: [button], ly: 127), "lift sends only \(region)")
+                }
+            }
+        }
+
         // The exact same down swipe only shifts after a distinct, full-clutch lateral entry.
         for screen in [pad.size, CGSize(width: 1180, height: 820)] {
             let layout = WF2Layout(size: screen, shifter: .paddles, analog: true)
@@ -1205,13 +1243,20 @@ struct GamepadTests {
                 let trigger = lanePoint(layout, dy: dy < 0 ? -24.01 : 24.01)
                 swipe.beginClutch(clutchID, at: zero, layout: layout, pitchSign: 1)
                 swipe.moveClutch(clutchID, to: full, now: 10)
-                swipe.moveClutch(clutchID, to: CGPoint(x: full.x, y: trigger.y), now: 10)
+                for step in 1...24 {
+                    let y = full.y + (trigger.y - full.y) * CGFloat(step) / 24
+                    swipe.moveClutch(clutchID, to: CGPoint(x: full.x, y: y), now: 10)
+                }
                 expectEqual(swipe.report.buttons, [], "same vertical motion on the clutch cannot shift")
                 expectEqual(swipe.shifterOpen, dy < 0, "down closes the shifter; up clamps at full")
                 swipe.moveClutch(clutchID, to: full, now: 10)
                 swipe.moveClutch(clutchID, to: lanePoint(layout), now: 10)
                 expect(swipe.shiftLaneActive && swipe.report.buttons.isEmpty, "lateral entry arms without sending a command")
-                swipe.moveClutch(clutchID, to: deadzone, now: 10)
+                for step in 1...23 {
+                    let y = full.y + (deadzone.y - full.y) * CGFloat(step) / 23
+                    let jitter = (step.isMultiple(of: 2) ? -1.5 : 1.5) * layout.scaleX
+                    swipe.moveClutch(clutchID, to: CGPoint(x: deadzone.x + jitter, y: y), now: 10)
+                }
                 expectEqual(swipe.report.buttons, [], "lane stroke must clear its deadzone")
                 swipe.moveClutch(clutchID, to: trigger, now: 10)
                 expectEqual(swipe.report.buttons, [button], "stroke in lane sends the intended direction without lift")
@@ -1251,6 +1296,12 @@ struct GamepadTests {
         manual.moveClutch(clutchID, to: lanePoint(dy: -24), now: 11)
         manual.moveClutch(clutchID, to: lanePoint(dy: 24), now: 11)
         expect(!manual.shiftLaneActive && manual.report.buttons.isEmpty, "vertical path within the lane has no lateral full entry")
+        manual.moveClutch(clutchID, to: cFull, now: 11)
+        manual.moveClutch(clutchID, to: lanePoint(), now: 11)
+        manual.moveClutch(clutchID, to: CGPoint(x: lanePoint().x + 5, y: cFull.y + 12), now: 11)
+        manual.moveClutch(clutchID, to: lanePoint(dy: 30), now: 11)
+        expectEqual(manual.report.buttons, [], "a rightward turn inside the lane permanently disarms the live swipe")
+        manual.moveClutch(clutchID, to: cMid, now: 11)
         manual.moveClutch(clutchID, to: cFull, now: 11)
         manual.moveClutch(clutchID, to: lanePoint(), now: 11)
         manual.moveClutch(clutchID, to: CGPoint(x: pad.shiftLane.maxX + 2, y: cFull.y + 12), now: 11)

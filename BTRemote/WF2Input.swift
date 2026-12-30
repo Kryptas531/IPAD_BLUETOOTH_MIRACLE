@@ -309,7 +309,7 @@ struct WF2Input {
         var previous: CGPoint
         var full = false
         var shiftLaneActive = false
-        var laneSwipeStartY: CGFloat?
+        var laneSwipeOrigin: CGPoint?
         var consumed = false
         var previousPitchPose: RacingQuaternion?
         var pitchAngle = 0.0
@@ -407,7 +407,7 @@ struct WF2Input {
         if !isLift, held.full, !held.shiftLaneActive, !held.consumed, gate == nil, paddle == nil,
            layout.entersShiftLane(from: previous, to: point) {
             held.shiftLaneActive = true
-            held.laneSwipeStartY = point.y
+            if layout.shifter == .paddles { held.laneSwipeOrigin = point }
         }
 
         if held.shiftLaneActive, !held.consumed {
@@ -418,13 +418,21 @@ struct WF2Input {
                     gate = WF2GateGesture(id: id, point: point, layout: layout, allowTap: false)
                 }
             } else {
-                if !layout.shiftLane.contains(point) { held.laneSwipeStartY = nil }
-                if !isLift, let startY = held.laneSwipeStartY, paddle == nil {
-                    let dy = (point.y - startY) / layout.scaleY
-                    if abs(dy) >= 24 {
-                        clutch = held
-                        fireShift(dy < 0 ? .up : .down, now: now)
-                        return
+                if !isLift, var origin = held.laneSwipeOrigin {
+                    // Both paddles are above and to the right. Reserve that trajectory for
+                    // a lift as soon as it turns right, even while still inside the lane.
+                    if !layout.shiftLane.contains(point) || point.x - origin.x > 4 * layout.scaleX {
+                        held.laneSwipeOrigin = nil
+                    } else {
+                        // The lateral entry can continue left before the finger swipes.
+                        origin.x = min(origin.x, point.x)
+                        held.laneSwipeOrigin = origin
+                        let dy = (point.y - origin.y) / layout.scaleY
+                        if abs(dy) >= 24, paddle == nil {
+                            clutch = held
+                            fireShift(dy < 0 ? .up : .down, now: now)
+                            return
+                        }
                     }
                 }
                 if paddle == nil || paddle?.id == id {
@@ -440,7 +448,7 @@ struct WF2Input {
                 held.consumed = true
             }
             held.shiftLaneActive = false
-            held.laneSwipeStartY = nil
+            held.laneSwipeOrigin = nil
         }
 
         if !held.shiftLaneActive {
