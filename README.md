@@ -72,14 +72,18 @@ Menu releases the controls, shows both HID subscriptions, and lets you explicitl
 
    These are transmitted inputs, **not verified WF2 defaults**. Windows may use different
    axis labels; identify each by moving only that control. Hold RESET for 0.7 s to bind it.
-   Analog sends no keyboard reports. Slide inward on the left clutch to 100% to open the
-   shifter without taking your right finger off the throttle. In Paddles, swipe straight up
-   (+) or down (−) from the full point without lifting, lift on a paddle, or use a second
-   finger. A short tilt about the tablet's horizontal edge past ±12° also shifts once per
-   engagement. Slide outward on the clutch strip for a gradual release without lifting.
-   For H, select through the center rail, then lift in the detent or return to the clutch
-   strip and slide outward to commit. The preview never sends input; R needs a deliberate
-   separate-finger tap or a swipe down the rightmost lane from the center rail. A selected
+   Analog sends no keyboard reports. Both Analog layouts have three vertical pedals:
+   clutch and brake under the left thumb, throttle on the right. Start on the shared 0%
+   line, slide up to apply and down to release without lifting. The clutch has the shortest
+   stroke; the brake is longer and the throttle longest.
+   At 100% clutch, slide left into the separate shift lane. In Paddles, swipe up (+) or
+   down (−) in that lane; down on the clutch scale always releases instead. You can also
+   lift on a paddle after entering the lane, tap a paddle with a second finger, or tilt
+   about the tablet's horizontal edge past ±12° once per engagement. For H, continue up
+   from the lane to the gate and choose through the center rail. Lift in the detent or
+   return to the clutch scale and slide down to commit. The preview never sends input;
+   R needs a deliberate separate-finger tap or a swipe down the rightmost lane from the
+   center rail. A selected
    gear remains held until you select another detent, fire RESET, leave the mode or lose the
    link. Select N between gear assignments so the previous gear is released. Leave Neutral unbound if WF2 has no Neutral
    action; selecting N still releases the previous gear. If the game exposes only sequential

@@ -237,6 +237,7 @@ struct RacingSourceState: Sendable {
             var holdingRecovery = false
             var clutchLevel: UInt8 = 0
             var shifterOpen = false
+            var shiftLaneActive = false
             var shiftConsumed = false
             var paddleCandidate: WF2Region?
             var pitchReady = false
@@ -488,7 +489,8 @@ struct RacingSourceState: Sendable {
             let display = WF2Display(
                 held: report, angle: Int(wf2.angle.rounded()), gear: wf2.gear,
                 gearCandidate: wf2.gearCandidate, limit: wf2.limit, holdingRecovery: wf2.holdingRecovery,
-                clutchLevel: wf2.clutchLevel, shifterOpen: wf2.shifterOpen, shiftConsumed: wf2.shiftConsumed,
+                clutchLevel: wf2.clutchLevel, shifterOpen: wf2.shifterOpen,
+                shiftLaneActive: wf2.shiftLaneActive, shiftConsumed: wf2.shiftConsumed,
                 paddleCandidate: wf2.paddleCandidate, pitchReady: wf2.pitchReady, pitchDegrees: wf2.pitchDegrees
             )
             if wf2Display != display { wf2Display = display }
