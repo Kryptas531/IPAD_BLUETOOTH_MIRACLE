@@ -276,6 +276,7 @@ private struct WF2HLever {
     private var lower = false
     private(set) var knob: CGPoint
     private(set) var candidate: WF2Gear?
+    private var inReverseBranch: Bool { lower && branch == WF2Layout.gateColumns.count - 1 }
 
     init(id: UUID, layout: WF2Layout, touch: CGPoint, knob: CGPoint, gear: WF2Gear?) {
         self.id = id
@@ -308,8 +309,9 @@ private struct WF2HLever {
             if candidate != latched { stayedLatched = false }
         }
         previous = target
-        // A finger physically outside the plate cannot latch even with a pickup offset.
+        // A finger physically outside the plate cannot retain the reverse lane with a pickup offset.
         if !layout.gatePanel.contains(layout.point(touch)) {
+            if inReverseBranch { branch = nil }
             candidate = nil
             return false
         }
@@ -320,7 +322,9 @@ private struct WF2HLever {
         let rail = WF2Layout.railY
         let columns = WF2Layout.gateColumns
         let onRail = abs(point.y - rail) <= 9
-        if branch != nil, onRail || (point.y > rail) != lower {
+        // Reverse must be approached from the rail again after drifting sideways out of its slot.
+        let leftReverseLane = inReverseBranch && abs(point.x - columns[3]) > 14
+        if branch != nil, onRail || (point.y > rail) != lower || leftReverseLane {
             branch = nil
         }
         if branch == nil {
@@ -355,6 +359,7 @@ enum WF2Output: Equatable {
 struct WF2Input {
     static let recoveryHold: TimeInterval = 0.700
     static let limits = [90, 120, 150, 180]
+    private static let shiftPulseDuration: TimeInterval = 0.12
 
     private struct Hold {
         let region: WF2Region
@@ -392,6 +397,7 @@ struct WF2Input {
     private var hLever: WF2HLever?
     private var sequential: Sequential?
     private var pulse: (region: WF2Region, until: TimeInterval, manualOwner: UUID?)?
+    private var pendingManualShifts: [(region: WF2Region, owner: UUID)] = []
     private var release: (level: UInt8, start: TimeInterval)?
     private(set) var clutchLevel: UInt8 = 0
     private(set) var pitchDegrees: Int = 0
@@ -400,7 +406,7 @@ struct WF2Input {
     var pitchReady: Bool { clutch?.pitchArmed == true && clutch?.consumed == false && sequential == nil }
     var sequentialTravel: CGFloat { sequential?.travel ?? 0 }
     var hKnob: CGPoint? { hLever?.knob ?? gear.map(WF2Layout.analogDetentCenter) }
-    var needsTiming: Bool { release != nil || pulse != nil }
+    var needsTiming: Bool { release != nil || pulse != nil || !pendingManualShifts.isEmpty }
 
     private(set) var gear: WF2Gear?
     var gearCandidate: WF2Gear? { hLever?.candidate ?? gate?.candidate }
@@ -462,8 +468,9 @@ struct WF2Input {
     }
 
     mutating func beginClutch(_ id: UUID, at point: CGPoint, layout: WF2Layout, pitchSign: Double) {
-        guard layout.analog, layout.clutch.contains(point), clutch == nil, release == nil,
+        guard layout.analog, layout.clutch.contains(point), clutch == nil,
               pulse == nil || pulse?.manualOwner != nil else { return }
+        release = nil
         clutch = Clutch(id: id, layout: layout, pitchSign: pitchSign)
         moveClutch(id, to: point)
     }
@@ -506,8 +513,13 @@ struct WF2Input {
         } else if var lever = sequential, lever.id == id, point.y.isFinite {
             let travel = lever.layout.designPoint(point).y - lever.startY
             lever.travel = min(WF2Layout.sequentialLimit, max(-WF2Layout.sequentialLimit, travel))
-            if !lever.fired, abs(travel) >= 24, pulse == nil {
-                pulse = (travel < 0 ? .up : .down, now + 0.12, id)
+            if !lever.fired, abs(travel) >= 24 {
+                let direction: WF2Region = travel < 0 ? .up : .down
+                if pulse == nil, pendingManualShifts.isEmpty {
+                    pulse = (direction, now + Self.shiftPulseDuration, id)
+                } else {
+                    pendingManualShifts.append((direction, id))
+                }
                 lever.fired = true
             }
             sequential = lever
@@ -523,7 +535,10 @@ struct WF2Input {
             hLever = nil
         }
         if let id = sequential?.id, ids.contains(id) {
-            if lifts[id] == nil, pulse?.manualOwner == id { pulse = nil }
+            if lifts[id] == nil {
+                if pulse?.manualOwner == id { pulse = nil }
+                pendingManualShifts.removeAll { $0.owner == id }
+            }
             // The physical selector returns even while its momentary pulse is still completing.
             sequential = nil
             clutch?.previousPitchPose = currentPose
@@ -549,8 +564,8 @@ struct WF2Input {
     }
 
     private mutating func firePitchShift(_ direction: WF2Region, now: TimeInterval) {
-        guard clutchFull, clutch?.consumed == false, pulse == nil else { return }
-        pulse = (direction, now + 0.12, nil)
+        guard clutchFull, clutch?.consumed == false, pulse == nil, pendingManualShifts.isEmpty else { return }
+        pulse = (direction, now + Self.shiftPulseDuration, nil)
         clutch?.consumed = true
     }
 
@@ -559,6 +574,10 @@ struct WF2Input {
             self.pulse = nil
             if pulse.manualOwner == nil, clutch == nil, clutchLevel > 0 { release = (clutchLevel, now) }
             if clutchLevel == 0 { clutch?.consumed = false }
+        } else if pulse == nil, !pendingManualShifts.isEmpty {
+            // Start on the next timing tick so the cleared shift bits publish before the next press.
+            let next = pendingManualShifts.removeFirst()
+            pulse = (next.region, now + Self.shiftPulseDuration, next.owner)
         }
         guard let release else { return }
         let t = min(1, max(0, (now - release.start) / 0.15))
@@ -637,6 +656,7 @@ struct WF2Input {
         sequential = nil
         if pulse != nil, pulse?.manualOwner == nil, clutch == nil { release = (clutchLevel, now) }
         pulse = nil
+        pendingManualShifts.removeAll()
         // A reset cancels the selection; it does not drop an independently held clutch.
         clutch?.consumed = true
         gear = nil
@@ -682,6 +702,7 @@ struct WF2Input {
         holds.removeAll()
         clutch = nil
         pulse = nil
+        pendingManualShifts.removeAll()
         hLever = nil
         sequential = nil
         release = nil

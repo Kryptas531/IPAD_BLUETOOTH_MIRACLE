@@ -1094,6 +1094,25 @@ struct GamepadTests {
         expect(analog.report.ly > 0 && analog.report.ly < 63, "clutch release ramps smoothly")
         analog.advanceTiming(now: 2.151)
         expectEqual(analog.report, GamepadReport(lt: 81, rt: 189), "clutch return releases only Y+")
+        for shifter in WF2Shifter.allCases {
+            let layout = WF2Layout(size: pad.size, shifter: shifter, analog: true)
+            var retouch = WF2Input()
+            retouch.beginClutch(clutchID, at: clutchPoint(1, layout), layout: layout, pitchSign: 1)
+            retouch.finishAnalogTouches([clutchID], lifts: [clutchID: clutchPoint(1, layout)], now: 2)
+            retouch.advanceTiming(now: 2.05)
+            expect(retouch.needsTiming && retouch.report.ly > 63, "clutch is still releasing before re-touch")
+            retouch.beginClutch(another, at: clutchPoint(0.5, layout), layout: layout, pitchSign: 1)
+            expectEqual(retouch.report.ly, 63, "new clutch finger sets its level immediately during release")
+            expect(!retouch.needsTiming, "new clutch finger cancels the old release ramp")
+            retouch.moveClutch(clutchID, to: clutchPoint(0, layout))
+            retouch.advanceTiming(now: 2.16)
+            expectEqual(retouch.report.ly, 63, "stale finger and timer cannot overwrite the new clutch level")
+            retouch.moveClutch(another, to: clutchPoint(1, layout))
+            expect(retouch.clutchFull && retouch.report.ly == 127, "new finger owns the clutch after re-touch")
+            retouch.finishAnalogTouches([another], lifts: [another: clutchPoint(1, layout)], now: 2.17)
+            retouch.advanceTiming(now: 2.33)
+            expectEqual(retouch.report, .zero, "the new finger can lift and complete its own release")
+        }
         expectEqual(pad.pedalLevel(at: pad.pedalMark(0, for: .throttle) - 35, for: .throttle),
                     6, "long throttle stroke retains low-end resolution")
 
@@ -1161,11 +1180,32 @@ struct GamepadTests {
             adjacent.end(hand)
             expectEqual(adjacent.report, GamepadReport(wf2Gear: .reverse), "releasing B leaves R latched")
 
+            var reverseLane = adjacent
+            reverseLane.beginAnalogShift(shift, at: at(.reverse), layout: h)
+            reverseLane.moveAnalogShift(shift, to: at(.sixth), now: 4)
+            expectEqual(reverseLane.report, .zero, "leaving the reverse lane releases the latched R")
+            reverseLane.moveAnalogShift(shift, to: at(.reverse), now: 4)
+            expectEqual(reverseLane.gearCandidate, nil, "returning horizontally cannot preview R without a fresh rail")
+            reverseLane.finishAnalogTouches([shift], lifts: [shift: at(.reverse)], now: 4)
+            expectEqual(reverseLane.report, .zero, "1100→1054→1100 cannot re-latch R on lift")
+
+            reverseLane.beginAnalogShift(shift, at: pickup, layout: h)
+            reverseLane.moveAnalogShift(shift, to: rail(.reverse), now: 4)
+            reverseLane.moveAnalogShift(shift, to: at(.reverse), now: 4)
+            reverseLane.moveAnalogShift(shift, to: at(.sixth), now: 4)
+            reverseLane.moveAnalogShift(shift, to: rail(.reverse), now: 4)
+            reverseLane.finishAnalogTouches([shift], lifts: [shift: at(.reverse)], now: 4)
+            expectEqual(reverseLane.report, GamepadReport(wf2Gear: .reverse), "a fresh rail approach restores R in the same gesture")
+
             let offsetPickup = CGPoint(x: at(.reverse).x + 18 * h.scaleX, y: at(.reverse).y)
             adjacent.beginAnalogShift(shift, at: offsetPickup, layout: h)
             adjacent.moveAnalogShift(shift, to: besideReverse, now: 4)
             expectEqual(adjacent.report, .zero, "a selector finger entering B releases R without pressing B")
             expectEqual(adjacent.gearCandidate, nil, "physical exit invalidates R even with a pickup offset")
+            var reverseAtEdge = adjacent
+            reverseAtEdge.finishAnalogTouches([shift], lifts: [shift: offsetPickup], now: 4)
+            expectEqual(reverseAtEdge.report, .zero, "return from B to offset R requires a fresh rail")
+
             adjacent.finishAnalogTouches([shift], lifts: [shift: besideReverse], now: 4)
             expectEqual(adjacent.report, .zero, "lifting in B cannot re-latch R")
             adjacent.beginAnalogShift(shift, at: pickup, layout: h)
@@ -1332,6 +1372,101 @@ struct GamepadTests {
                 expectEqual(input.report, .zero, "lift alone is not a live pull")
             }
         }
+        let leverCenter = pad.point(pad.sequentialCenter)
+        let pullUp = pad.point(CGPoint(x: pad.sequentialCenter.x, y: pad.sequentialCenter.y - 30))
+        let pullDown = pad.point(CGPoint(x: pad.sequentialCenter.x, y: pad.sequentialCenter.y + 30))
+        func quickPulls(start: TimeInterval, liftSecond: Bool, toward secondPoint: CGPoint,
+                        startingWith initial: WF2Input = WF2Input()) -> WF2Input {
+            var input = initial
+            input.beginAnalogShift(shift, at: leverCenter, layout: pad)
+            input.moveAnalogShift(shift, to: pullUp, now: start)
+            input.finishAnalogTouches([shift], lifts: [shift: pullUp], now: start + 0.03)
+            input.beginAnalogShift(another, at: leverCenter, layout: pad)
+            input.moveAnalogShift(another, to: secondPoint, now: start + 0.08)
+            input.moveAnalogShift(another, to: secondPoint == pullUp ? pullDown : pullUp, now: start + 0.09)
+            if liftSecond {
+                input.finishAnalogTouches([another], lifts: [another: secondPoint], now: start + 0.10)
+            }
+            return input
+        }
+        for (secondPoint, direction): (CGPoint, GamepadButtons) in [(pullUp, .wf2ShiftUp), (pullDown, .wf2ShiftDown)] {
+            var quick = quickPulls(start: 15, liftSecond: true, toward: secondPoint)
+            quick.advanceTiming(now: 15.119)
+            expectEqual(quick.report.buttons, [.wf2ShiftUp], "second pull does not truncate or merge with the first pulse")
+            quick.advanceTiming(now: 15.121)
+            expectEqual(quick.report.buttons, [], "rapid pulls have a distinct HID release frame")
+            expect(quick.needsTiming, "timing stays active in the release frame between queued pulls")
+            quick.advanceTiming(now: 15.133)
+            expectEqual(quick.report.buttons, direction, "the independent pull at 80 ms delivers its own direction")
+            quick.advanceTiming(now: 15.252)
+            expectEqual(quick.report.buttons, direction, "queued pull receives its full 120 ms pulse")
+            quick.advanceTiming(now: 15.254)
+            expectEqual(quick.report.buttons, [], "the second pulse releases")
+            quick.advanceTiming(now: 15.266)
+            expect(!quick.needsTiming && quick.report == .zero, "dragging back during the same queued pull adds no pulse")
+        }
+
+        var canceled = quickPulls(start: 16, liftSecond: false, toward: pullDown)
+        canceled.finishAnalogTouches([another], lifts: [:], now: 16.1)
+        expectEqual(canceled.report.buttons, [.wf2ShiftUp], "canceling the queued owner leaves the first pulse")
+        canceled.advanceTiming(now: 16.121)
+        canceled.advanceTiming(now: 16.133)
+        expect(!canceled.needsTiming && canceled.report == .zero, "a canceled pending pull never fires")
+
+        var reset = WF2Input()
+        let resetID = UUID()
+        if let deadline = reset.begin(resetID, in: .recovery, now: 17.01) {
+            reset = quickPulls(start: 17.6, liftSecond: true, toward: pullDown, startingWith: reset)
+            reset.advanceRecovery(resetID, now: deadline)
+            reset.advanceTiming(now: 17.8)
+            expectEqual(reset.report.buttons, [.wf2Reset], "reset cancels active and pending pulses")
+            expect(!reset.needsTiming, "reset leaves no timer work for manual pulses")
+        } else {
+            expect(false, "reset acquires its recovery target")
+        }
+
+        var exited = quickPulls(start: 18, liftSecond: true, toward: pullDown)
+        exited.advanceTiming(now: 18.121)
+        exited.neutralize()
+        exited.advanceTiming(now: 18.133)
+        expect(!exited.needsTiming && exited.report == .zero, "deck exit during the release frame drops the queued pull")
+
+        var queuedBehindPitch = WF2Input()
+        queuedBehindPitch.updateSteering(pose)
+        queuedBehindPitch.beginClutch(clutchID, at: cFull, layout: pad, pitchSign: 1)
+        queuedBehindPitch.updateClutchPitch(pose, now: 19)
+        queuedBehindPitch.updateClutchPitch(tilt(15), now: 19)
+        expectEqual(queuedBehindPitch.report.buttons, [.wf2ShiftUp], "pitch starts before the independent pull")
+        queuedBehindPitch.beginAnalogShift(shift, at: leverCenter, layout: pad)
+        queuedBehindPitch.moveAnalogShift(shift, to: pullDown, now: 19.08)
+        queuedBehindPitch.finishAnalogTouches([shift], lifts: [shift: pullDown], now: 19.09)
+        queuedBehindPitch.advanceTiming(now: 19.121)
+        queuedBehindPitch.updateClutchPitch(tilt(-15), now: 19.125)
+        expectEqual(queuedBehindPitch.report.buttons, [], "held pitch cannot fill the release frame")
+        queuedBehindPitch.advanceTiming(now: 19.133)
+        expectEqual(queuedBehindPitch.report.buttons, [.wf2ShiftDown], "a manual pull queued behind pitch still fires")
+        queuedBehindPitch.advanceTiming(now: 19.254)
+        queuedBehindPitch.updateClutchPitch(tilt(15), now: 19.26)
+        expect(!queuedBehindPitch.needsTiming && queuedBehindPitch.report.buttons.isEmpty, "the consumed pitch engagement cannot duplicate either pulse")
+
+        var pitchInGap = quickPulls(start: 20, liftSecond: true, toward: pullDown)
+        pitchInGap.updateSteering(pose)
+        pitchInGap.beginClutch(clutchID, at: cFull, layout: pad, pitchSign: 1)
+        pitchInGap.updateClutchPitch(pose, now: 20.11)
+        expect(pitchInGap.pitchReady && !pitchInGap.shiftConsumed, "pitch can be armed before the release frame")
+        pitchInGap.advanceTiming(now: 20.121)
+        pitchInGap.updateClutchPitch(tilt(15), now: 20.125)
+        expect(pitchInGap.report.buttons.isEmpty && !pitchInGap.shiftConsumed, "even armed pitch cannot preempt a queued manual shift")
+        pitchInGap.advanceTiming(now: 20.133)
+        expectEqual(pitchInGap.report.buttons, [.wf2ShiftDown], "manual queue remains ahead of pitch")
+        pitchInGap.advanceTiming(now: 20.254)
+        pitchInGap.updateClutchPitch(pose, now: 20.26)
+        pitchInGap.updateClutchPitch(tilt(15), now: 20.27)
+        expectEqual(pitchInGap.report.buttons, [.wf2ShiftUp], "fresh pitch is available after the manual queue drains")
+        pitchInGap.advanceTiming(now: 20.391)
+        pitchInGap.updateClutchPitch(tilt(-15), now: 20.4)
+        expect(pitchInGap.report.buttons.isEmpty && !pitchInGap.needsTiming, "fresh pitch still fires only once per engagement")
+
         var simultaneous = WF2Input()
         let stick = pad.point(pad.sequentialCenter)
         simultaneous.updateSteering(pose)
