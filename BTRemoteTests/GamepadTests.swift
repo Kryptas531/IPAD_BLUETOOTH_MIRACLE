@@ -159,31 +159,31 @@ struct GamepadTests {
 
         expectEqual(
             Array(GamepadReport.zero.data),
-            [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
-            "the neutral report is seven zero bytes (axes 0, triggers 0, all bits released)"
+            [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+            "the neutral report is eight zero bytes (axes 0, triggers 0, all bits released)"
         )
         expectEqual(
             GamepadReport(buttons: [.a, .b, .x], lx: -127, ly: 0, rx: 127, ry: 0, lt: 255, rt: 128).data,
-            Data([0x07, 0x81, 0x00, 0x7F, 0x00, 0xFF, 0x80]),
-            "field order and widths are buttons + four signed axes + two unsigned triggers"
+            Data([0x07, 0x81, 0x00, 0x7F, 0x00, 0xFF, 0x80, 0x00]),
+            "field order and widths are buttons + four signed axes + two unsigned triggers + one gear byte"
         )
         expectEqual(
             GamepadReport(buttons: [.a, .b, .x], lx: -127, ly: 0, rx: 127, ry: 0, lt: 255, rt: 128).data.count,
-            7,
-            "the payload is exactly 7 bytes with no leading Report ID byte"
+            8,
+            "the payload is exactly 8 bytes with no leading Report ID byte"
         )
         expectEqual(GamepadReport.clampSigned(-128), -127, "signed axes clamp to -127")
         expectEqual(GamepadReport.clampSigned(127), 127, "signed clamp keeps the positive extreme")
         expectEqual(
             Array(GamepadReport(buttons: [.a], lx: -128, rx: 127, lt: 255, rt: 255).data),
-            [0x01, 0x81, 0x00, 0x7F, 0x00, 0xFF, 0xFF],
+            [0x01, 0x81, 0x00, 0x7F, 0x00, 0xFF, 0xFF, 0x00],
             "out-of-range field values are clamped before they are sent"
         )
         // SPEC §5.3: six one-bit buttons are defined; padding bits 6–7 are always clear.
         expectEqual(
             Array(GamepadReport(buttons: GamepadButtons(rawValue: 0xFF), lx: -127, ly: 0,
                                 rx: 127, ry: 0, lt: 255, rt: 128).data),
-            [0x3F, 0x81, 0x00, 0x7F, 0x00, 0xFF, 0x80],
+            [0x3F, 0x81, 0x00, 0x7F, 0x00, 0xFF, 0x80, 0x00],
             "a rawValue with padding bits set still sends only bits 0–5"
         )
 
@@ -225,31 +225,31 @@ struct GamepadTests {
         racing.moveTouch(to: CGPoint(x: 140, y: 20))
         expectEqual(
             Array(racing.gamepad.data),
-            [0x07, 0x00, 0x00, 0x7F, 0x00, 0xFF, 0xFF],
+            [0x07, 0x00, 0x00, 0x7F, 0x00, 0xFF, 0xFF, 0x00],
             "three ability bits, both pedals and the floating drag are held in one report"
         )
         racing.setButton(.b, pressed: false)
         expectEqual(
             Array(racing.gamepad.data),
-            [0x05, 0x00, 0x00, 0x7F, 0x00, 0xFF, 0xFF],
+            [0x05, 0x00, 0x00, 0x7F, 0x00, 0xFF, 0xFF, 0x00],
             "releasing one ability button clears only its own bit, the others stay held"
         )
         racing.setTrigger(.gas, pressed: false)
         expectEqual(
             Array(racing.gamepad.data),
-            [0x05, 0x00, 0x00, 0x7F, 0x00, 0xFF, 0x00],
+            [0x05, 0x00, 0x00, 0x7F, 0x00, 0xFF, 0x00, 0x00],
             "releasing gas clears RT while the brake is still held"
         )
         racing.setTrigger(.brake, pressed: false)
         expectEqual(
             Array(racing.gamepad.data),
-            [0x05, 0x00, 0x00, 0x7F, 0x00, 0x00, 0x00],
+            [0x05, 0x00, 0x00, 0x7F, 0x00, 0x00, 0x00, 0x00],
             "releasing the brake clears LT while the held buttons and RX stay untouched"
         )
         racing.endTouch()
         expectEqual(
             Array(racing.gamepad.data),
-            [0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+            [0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
             "ending the floating drag clears RX only"
         )
         // SPEC §5.2 L: leaving RACING (mode switch, leaving GAME, backgrounding, link loss)
@@ -258,7 +258,7 @@ struct GamepadTests {
         racing.neutralize()
         expectEqual(
             Array(racing.gamepad.data),
-            [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+            [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
             "the neutralization helper clears every field: axes 0, triggers 0, all bits released"
         )
         expect(racing.touchOrigin == nil, "neutralizing drops the floating drag origin")
@@ -273,7 +273,7 @@ struct GamepadTests {
         full.setButton(.a, pressed: true)
         expectEqual(
             Array(full.gamepad.data),
-            [0x01, 0x81, 0x00, 0x00, 0x00, 0x00, 0xFF],
+            [0x01, 0x81, 0x00, 0x00, 0x00, 0x00, 0xFF, 0x00],
             "steering, gas and an ability button are held in one report"
         )
 
@@ -405,7 +405,7 @@ struct GamepadTests {
                "RECENTER keeps all three ability bits")
         expectEqual(
             Array(recentered.gamepad.data),
-            [0x07, 0x00, 0x00, 0x7F, 0x00, 0xFF, 0xFF],
+            [0x07, 0x00, 0x00, 0x7F, 0x00, 0xFF, 0xFF, 0x00],
             "after RECENTER one report still carries the drag, both pedals and all buttons"
         )
 
@@ -419,7 +419,7 @@ struct GamepadTests {
         session.moveTouch(to: CGPoint(x: 140, y: 20))
         expectEqual(
             Array(session.gamepad.data),
-            [0x01, 0x00, 0x00, 0x7F, 0x00, 0xFF, 0x00],
+            [0x01, 0x00, 0x00, 0x7F, 0x00, 0xFF, 0x00, 0x00],
             "a racing session can hold a pedal, an ability button and the floating drag at once"
         )
 
@@ -433,13 +433,13 @@ struct GamepadTests {
         expect(transport.pending.data == nil, "no gamepad state is queued for a disconnected host")
         expectEqual(
             Array(transport.cached),
-            [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+            [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
             "a non-neutral state is never cached while there is no active BLE recipient"
         )
         session.neutralize()
         expectEqual(
             Array(session.gamepad.data),
-            [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+            [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
             "BLE disconnect neutralizes every racing field: axes 0, triggers 0, all bits released"
         )
 
@@ -520,7 +520,7 @@ struct GamepadTests {
                "no gamepad state is queued for a central that unsubscribed from the gamepad")
         expectEqual(
             Array(detached.cached),
-            [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+            [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
             "a non-neutral state is never cached when the gamepad characteristic is unsubscribed"
         )
 
@@ -567,7 +567,7 @@ struct GamepadTests {
         expectEqual(GamepadButtons.x.rawValue, 1 << 2, "ability button 3 uses bit2")
         expectEqual(
             GamepadReport(buttons: [.a, .b, .x], lt: 200, rt: 255).data,
-            Data([0x07, 0x00, 0x00, 0x00, 0x00, 200, 255]),
+            Data([0x07, 0x00, 0x00, 0x00, 0x00, 200, 255, 0]),
             "three ability buttons and both pedals coexist in one report"
         )
 
@@ -610,14 +610,16 @@ struct GamepadTests {
             0x75, 0x01, 0x95, 0x06, 0x15, 0x00, 0x25, 0x01, 0x81, 0x02, 0x75, 0x02, 0x95, 0x01,
             0x81, 0x03, 0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x09, 0x33, 0x09, 0x34, 0x75, 0x08,
             0x95, 0x04, 0x15, 0x81, 0x25, 0x7F, 0x81, 0x02, 0x09, 0x32, 0x09, 0x35, 0x95, 0x02,
-            0x15, 0x00, 0x26, 0xFF, 0x00, 0x81, 0x02, 0xC0,
+            0x15, 0x00, 0x26, 0xFF, 0x00, 0x81, 0x02,
+            0x05, 0x09, 0x19, 0x07, 0x29, 0x0E, 0x75, 0x01, 0x95, 0x08, 0x15, 0x00, 0x25, 0x01,
+            0x81, 0x02, 0xC0,
         ]
         expectEqual(
-            Array(HIDProfile.reportMapData.suffix(64)),
+            Array(HIDProfile.reportMapData.suffix(80)),
             gamepadBlock,
-            "the gamepad block is byte-exact (Game Pad, six buttons, two padding bits, unchanged axes)"
+            "the gamepad block is byte-exact (Game Pad, unchanged buttons/axes followed by eight gear buttons)"
         )
-        expectEqual(HIDProfile.reportMapData.count, 239 + 64, "the report map is 303 bytes in total")
+        expectEqual(HIDProfile.reportMapData.count, 239 + 80, "the report map is 319 bytes in total")
 
         // MARK: shared-characteristic subscription accounting
         let reportUUID = "2A4D"
@@ -658,7 +660,8 @@ struct GamepadTests {
         expectEqual(hLayout.region(at: center(hLayout.leftTop)), .clutch, "H gate moves clutch to large left target")
         expectEqual(hLayout.region(at: center(hLayout.leftStrip)), nil, "H mode steering-limit strip sends no input")
         for gear in WF2Gear.allCases {
-            expectEqual(hLayout.region(at: center(hLayout.gear(gear))), .gear(gear), "H gate: distinct \(gear.rawValue) target")
+            expectEqual(hLayout.region(at: center(hLayout.gear(gear))), .gate, "detent belongs to gate owner")
+            expectEqual(hLayout.detent(at: center(hLayout.gear(gear))), gear, "H gate: distinct \(gear.label) target")
         }
         expectEqual(wfLayout.region(at: center(wfLayout.recovery)), .recovery, "WF2 RESET is a separate target")
         expectEqual(wfLayout.region(at: center(wfLayout.recenter)), nil, "WF2 RECENTER is not a raw HID target")
@@ -684,25 +687,36 @@ struct GamepadTests {
         expectEqual(wfLayout.pedalLevel(at: .nan), 0, "invalid touch cannot assert a pedal")
 
         let reported = WF2Link(service: true, hosts: [host], gamepads: [host], keyboards: [host])
-        expect(reported.canDrive(.analog) && reported.canSendKeys(.analog), "Analog can combine reports on one host")
+        expect(reported.canDrive(.analog) && reported.canDrive(.keyboard), "both routes may be available independently")
         let noGamepad = WF2Link(service: true, hosts: [host], gamepads: [], keyboards: [host])
         expect(!noGamepad.canDrive(.analog) && noGamepad.canDrive(.keyboard), "keyboard-only requires explicit fallback")
         let split = WF2Link(service: true, hosts: [host, otherHost], gamepads: [host], keyboards: [otherHost])
-        expect(split.canDrive(.analog) && !split.canSendKeys(.analog), "split hosts are not a mixed input recipient")
+        expectEqual(split.recipients(for: .analog), [host], "Analog uses only joystick subscription")
+        expectEqual(split.recipients(for: .keyboard), [otherHost], "Digital uses only keyboard subscription")
         let serviceDown = WF2Link(service: false, hosts: [host], gamepads: [host], keyboards: [host])
         expect(!serviceDown.canDrive(.analog) && !serviceDown.canDrive(.keyboard), "service loss gates both paths")
-
         let gamepadOnly = WF2Link(service: true, hosts: [host], gamepads: [host], keyboards: [])
-        let hasKeyboard = gamepadOnly.canSendKeys(.analog)
-        expect(gamepadOnly.canDrive(.analog) && !hasKeyboard, "gamepad-only is a valid Analog link")
-        for region in [WF2Region.down, .up, .rearView] {
-            expect(WF2Route.analog.accepts(region, hasKeyboard: hasKeyboard), "Analog controls need no keyboard")
+        expect(gamepadOnly.canDrive(.analog), "gamepad-only is a valid Analog link")
+        expectEqual(gamepadOnly.recipients(for: .analog), reported.recipients(for: .analog),
+                    "keyboard joining or leaving doesn't restart Analog")
+        expect(noGamepad.recipients(for: .analog) != reported.recipients(for: .analog),
+               "gamepad leaving invalidates the Analog session")
+        let replacement = WF2Link(service: true, hosts: [otherHost], gamepads: [otherHost], keyboards: [])
+        expect(replacement.recipients(for: .analog) != reported.recipients(for: .analog),
+               "gamepad replacement invalidates the Analog session")
+        for region in [WF2Region.down, .up, .rearView, .gate] {
+            expect(WF2Route.analog.accepts(region), "all Analog controls need no keyboard")
         }
-        expect(!WF2Route.analog.accepts(.gear(.first), hasKeyboard: hasKeyboard), "only H gear needs both paths")
-        expect(WF2Route.analog.accepts(.gear(.first), hasKeyboard: true), "mixed Analog accepts the H gear")
-        expect(WF2Route.keyboard.accepts(.down, hasKeyboard: true) &&
-               WF2Route.keyboard.accepts(.up, hasKeyboard: true), "Digital still accepts both paddles")
-        expect(!WF2Route.keyboard.accepts(.rearView, hasKeyboard: true), "Digital rejects A even with keyboard")
+        expect(WF2Route.keyboard.accepts(.down) && WF2Route.keyboard.accepts(.up) &&
+               WF2Route.keyboard.accepts(.gate), "Digital still accepts both paddles and H gate")
+        expect(!WF2Route.keyboard.accepts(.rearView), "Digital rejects rear-view button")
+        func keys(_ input: WF2Input) -> [Keycode] {
+            guard case let .keyboard(report) = input.output(for: .keyboard) else {
+                expect(false, "Digital must never emit joystick reports")
+                return []
+            }
+            return report.keys
+        }
 
         // Use one full six-button chord to verify the wire bits and one batch end while axes stay live.
         var chord = WF2Input()
@@ -720,9 +734,9 @@ struct GamepadTests {
             let deadline = chord.begin(id, in: region, now: 0)
             if let deadline { chord.advanceRecovery(id, now: deadline) }
             expectedBits |= bit
-            expectEqual(Array(chord.report.data), [expectedBits, 32, 0, 0, 0, 0, 173],
+            expectEqual(Array(chord.report.data), [expectedBits, 32, 0, 0, 0, 0, 173, 0],
                         "each WF2 control adds exactly its own bit and preserves axes")
-            expectEqual(chord.keyboardReport(for: .analog), .zero, "Analog buttons send no parallel keys")
+            expectEqual(chord.output(for: .analog), .joystick(chord.report), "Analog buttons send no parallel keys")
             _ = chord.begin(id, in: .brake, level: 255, now: 1)
             expectEqual(chord.report.buttons.rawValue, prior.buttons.rawValue | bit, "same touch cannot press twice")
             chordTouches.append(id)
@@ -735,10 +749,10 @@ struct GamepadTests {
         expect(!chord.holdingRecovery, "simultaneous cancellation clears RESET feedback")
         chord.end(chordTouches)
         expectEqual(chord.report, GamepadReport(lx: 32, rt: 173), "duplicate release leaves the report unchanged")
-        expectEqual(chord.keyboardReport(for: .analog), .zero, "no parallel release keys")
+        expectEqual(chord.output(for: .analog), .joystick(chord.report), "no parallel release keys")
         var rearOnly = WF2Input()
         _ = rearOnly.begin(UUID(), in: .rearView, now: 0)
-        expectEqual(rearOnly.keyboardReport(for: .keyboard), .zero, "rear view cannot generate keyboard A")
+        expectEqual(rearOnly.output(for: .keyboard), .keyboard(.zero), "rear view cannot generate keyboard A")
 
         var wf2 = WF2Input()
         let wfBrake = UUID()
@@ -754,20 +768,20 @@ struct GamepadTests {
         _ = wf2.begin(wfUp, in: .up, now: 0)
         expectEqual(wf2.report, GamepadReport(buttons: [.x, .wf2ShiftDown, .wf2ShiftUp], lt: 64, rt: 183),
                     "pedals, clutch and both paddles coexist in the Analog report")
-        expectEqual(wf2.keyboardReport(for: .analog), .zero, "Analog paddles never duplicate shifts via Q/E")
-        expectEqual(wf2.keyboardReport(for: .keyboard).keys, [.q, .e, .s, .w, .c], "fallback holds both pedals and clutch")
+        expectEqual(wf2.output(for: .analog), .joystick(wf2.report), "Analog paddles never duplicate shifts via Q/E")
+        expectEqual(keys(wf2), [.q, .e, .s, .w, .c], "fallback holds both pedals and clutch")
         wf2.move(wfBrake, to: .throttle, level: 63)
         wf2.move(wfThrottle, to: .handbrake, level: 255)
         expectEqual(wf2.report, GamepadReport(buttons: [.x, .wf2ShiftDown, .wf2ShiftUp], lt: 63, rt: 255),
                     "moving across targets does not change touch ownership")
-        expectEqual(wf2.keyboardReport(for: .keyboard).keys, [.q, .e, .w, .c], "digital pedal threshold has no early press")
+        expectEqual(keys(wf2), [.q, .e, .w, .c], "digital pedal threshold has no early press")
         _ = wf2.begin(wfStrip, in: .handbrake, now: 0)
         expectEqual(wf2.report, GamepadReport(buttons: [.x, .a, .wf2ShiftDown, .wf2ShiftUp], lt: 63, rt: 255),
                     "independent handbrake overlays pedals and paddles")
         wf2.end([wfThrottle, wfDown])
         expectEqual(wf2.report, GamepadReport(buttons: [.x, .a, .wf2ShiftUp], lt: 63),
                     "throttle and downshift release together without clearing other controls")
-        expectEqual(wf2.keyboardReport(for: .keyboard).keys, [.e, .space, .c], "only Digital keeps an E hold")
+        expectEqual(keys(wf2), [.e, .space, .c], "only Digital keeps an E hold")
         wf2.end(wfUp)
         wf2.move(wfStrip, to: .throttle, level: 200)
         expect(wf2.report.rt == 0 && wf2.report.buttons.contains(.a), "handbrake never asserts throttle")
@@ -776,17 +790,120 @@ struct GamepadTests {
         wf2.end(wfBrake)
         expectEqual(wf2.report.lt, 170, "one owner's release preserves another owner")
 
-        let detent = UUID()
-        _ = wf2.begin(detent, in: .gear(.third), now: 0)
-        wf2.end(detent)
-        expectEqual(wf2.keyboardReport(for: .analog).keys, [.digit3], "third gear stays held after release")
-        _ = wf2.begin(detent, in: .gear(.reverse), now: 0)
-        wf2.end(detent)
-        expectEqual(wf2.keyboardReport(for: .analog).keys, [.v], "reverse replaces third without overlap")
-        _ = wf2.begin(detent, in: .gear(.neutral), now: 0)
-        expectEqual(wf2.keyboardReport(for: .analog).keys, [.n], "explicit neutral while touching N")
-        wf2.end(detent)
-        expectEqual(wf2.keyboardReport(for: .analog), .zero, "neutral leaves no latched gear")
+        var gate = WF2Input()
+        let gateBrake = UUID(), gateThrottle = UUID(), detent = UUID(), secondFinger = UUID()
+        _ = gate.begin(gateBrake, in: .brake, level: 101, now: 0)
+        _ = gate.begin(gateThrottle, in: .throttle, level: 203, now: 0)
+        func at(_ gear: WF2Gear) -> CGPoint { center(hLayout.gear(gear)) }
+        func tap(_ gear: WF2Gear, in input: inout WF2Input) {
+            input.beginGate(detent, at: at(gear), layout: hLayout)
+            input.endGate(detent, at: at(gear))
+        }
+        let gearbox: [(WF2Gear, UInt8, Keycode)] = [
+            (.first, 0x01, .digit1), (.second, 0x02, .digit2), (.third, 0x04, .digit3),
+            (.fourth, 0x08, .digit4), (.fifth, 0x10, .digit5), (.sixth, 0x20, .digit6),
+            (.reverse, 0x40, .v), (.neutral, 0x80, .n)
+        ]
+        let unshifted = gate.report
+        gate.beginGate(detent, at: at(.first), layout: wfLayout)
+        gate.endGate(detent, at: at(.first))
+        expectEqual(gate.report, unshifted, "Paddles layout cannot acquire the H gate")
+        for (gear, bit, key) in gearbox {
+            let prior = gate.report
+            gate.beginGate(detent, at: at(gear), layout: hLayout)
+            expectEqual(gate.gearCandidate, gear, "on-touch preview marks \(gear.label)")
+            expectEqual(gate.report, prior, "touch down does not change the latched gear")
+            gate.endGate(detent, at: at(gear))
+            gate.end(detent)
+            expectEqual(Array(gate.report.data), [0, 0, 0, 0, 0, 101, 203, bit],
+                        "gear \(gear.label) latches exactly one independent bit through lift")
+            expectEqual(gate.gearCandidate, nil, "lift clears preview only")
+            expectEqual(gate.output(for: .analog), .joystick(gate.report), "no Analog keyboard gear duplicate")
+            expectEqual(keys(gate).first, key, "explicit fallback maps the same detent to its key")
+        }
+        let railY = hLayout.gateRail.midY
+        func rail(_ gear: WF2Gear) -> CGPoint { CGPoint(x: at(gear).x, y: railY) }
+        tap(.first, in: &gate)
+        gate.beginGate(detent, at: at(.first), layout: hLayout)
+        gate.beginGate(secondFinger, at: at(.reverse), layout: hLayout)
+        gate.endGate(secondFinger, at: at(.reverse))
+        expectEqual(gate.gear, .first, "second gate finger cannot select reverse")
+        gate.moveGate(detent, to: rail(.first))
+        gate.moveGate(detent, to: rail(.third))
+        gate.moveGate(detent, to: at(.third))
+        expectEqual(gate.gearCandidate, .third, "center traversal previews only")
+        expectEqual(gate.gear, .first, "intermediate detent never reaches HID")
+        gate.moveGate(detent, to: rail(.third))
+        gate.moveGate(detent, to: rail(.sixth))
+        gate.move(gateThrottle, to: .gate, level: 255)
+        gate.end(gateBrake)
+        gate.endGate(detent, at: at(.sixth))
+        expectEqual(gate.report, GamepadReport(rt: 255, wf2Gear: .sixth),
+                    "only final detent commits with independent pedal move and release")
+        gate.beginGate(detent, at: at(.sixth), layout: hLayout)
+        gate.endGate(detent, at: at(.reverse))
+        expectEqual(gate.gear, .sixth, "sideways slip into R cannot select reverse")
+        gate.beginGate(detent, at: at(.first), layout: hLayout)
+        gate.moveGate(detent, to: rail(.first))
+        gate.moveGate(detent, to: at(.sixth))
+        gate.endGate(detent, at: at(.reverse))
+        expectEqual(gate.gear, .sixth, "a rail visit elsewhere does not arm sideways entry into R")
+        gate.beginGate(detent, at: at(.sixth), layout: hLayout)
+        gate.moveGate(detent, to: rail(.sixth))
+        gate.moveGate(detent, to: rail(.reverse))
+        gate.endGate(detent, at: at(.reverse))
+        expectEqual(gate.gear, .reverse, "a deliberate swipe down the reverse lane commits R")
+        gate.beginGate(detent, at: at(.first), layout: hLayout)
+        gate.endGate(detent, at: at(.second))
+        expectEqual(gate.gear, .second, "a fast crossing between coalesced points still traverses the rail")
+        gate.beginGate(detent, at: at(.first), layout: hLayout)
+        gate.endGate(detent, at: at(.fifth))
+        expectEqual(gate.gear, .second, "same-row swipe without the rail cannot shift")
+        gate.beginGate(detent, at: at(.third), layout: hLayout)
+        gate.end([detent, gateThrottle])
+        gate.endGate(detent, at: at(.third))
+        expectEqual(gate.report, GamepadReport(wf2Gear: .second), "cancellation preserves latch and releases pedals")
+        gate.beginGate(detent, at: at(.first), layout: hLayout)
+        gate.endGate(detent, at: rail(.first))
+        expectEqual(gate.gear, .second, "lifting on an empty rail does not shift")
+        gate.beginGate(detent, at: at(.first), layout: hLayout)
+        gate.moveGate(detent, to: center(hLayout.throttle))
+        gate.moveGate(detent, to: rail(.first))
+        gate.endGate(detent, at: at(.second))
+        expectEqual(gate.gear, .second, "leaving and re-entering gate cannot commit another detent")
+        let gateReset = UUID()
+        gate.beginGate(detent, at: at(.reverse), layout: hLayout)
+        _ = gate.begin(gateReset, in: .recovery, now: 0)
+        gate.advanceRecovery(gateReset, now: 1)
+        expectEqual(gate.report, GamepadReport(buttons: [.wf2Reset]), "RESET fires while clearing the latched gear")
+        gate.endGate(detent, at: at(.reverse))
+        gate.end(gateReset)
+        expectEqual(gate.report, .zero, "RESET invalidates a gate lift from before the reset")
+        tap(.neutral, in: &gate)
+        gate.beginGate(detent, at: at(.first), layout: hLayout)
+        var pendingGear = GamepadPendingState()
+        pendingGear.replace(gate.report.data)
+        gate.neutralize()
+        pendingGear.replace(gate.report.data)
+        gate.endGate(detent, at: at(.first))
+        expectEqual(pendingGear.take(), GamepadReport.zero.data, "newest neutral replaces pending latched gear")
+        expectEqual(gate.output(for: .analog), .joystick(.zero), "link/mode neutralization clears even explicit N")
+        expectEqual(gate.output(for: .keyboard), .keyboard(.zero), "neutralized state cannot replay into fallback")
+        tap(.fifth, in: &gate)
+        expectEqual(gate.gear, .fifth, "a fresh post-neutralization touch is accepted")
+        _ = gate.begin(gateBrake, in: .brake, level: 170, now: 1)
+        _ = gate.begin(gateThrottle, in: .throttle, level: 210, now: 1)
+        let gateClutch = UUID()
+        _ = gate.begin(gateClutch, in: .clutch, now: 1)
+        _ = gate.begin(gateReset, in: .recovery, now: 1)
+        gate.advanceRecovery(gateReset, now: 1.699)
+        expectEqual(gate.report, GamepadReport(buttons: [.wf2Clutch], lt: 170, rt: 210, wf2Gear: .fifth),
+                    "pending reset preserves the gear, clutch and both pedal levels")
+        gate.advanceRecovery(gateReset, now: 1.7)
+        expectEqual(gate.report, GamepadReport(buttons: [.wf2Clutch, .wf2Reset], lt: 170, rt: 210),
+                    "reset drops only gear, not independent holds")
+        gate.end([gateBrake, gateThrottle, gateClutch, gateReset])
+        expectEqual(gate.report, .zero, "batch release clears reset and independent holds")
 
         let zeroWF2 = quaternion(0, 0, 1, degrees: 0)
         for limit in WF2Input.limits {
@@ -809,7 +926,7 @@ struct GamepadTests {
         wf2.updateSteering(turnedWF2)
         expectClose(wf2.angle, 30, 1e-9, "wheel uses physical clockwise angle")
         expectEqual(wf2.report, GamepadReport(buttons: [.x, .a], lx: 32, lt: 170), "steering preserves simultaneous holds")
-        expectEqual(wf2.keyboardReport(for: .keyboard).keys, [.d, .s, .space, .c], "digital steering holds D independently")
+        expectEqual(keys(wf2), [.d, .s, .space, .c], "digital steering holds D independently")
         wf2.recenter()
         wf2.updateSteering(turnedWF2)
         expectEqual(wf2.report, GamepadReport(buttons: [.x, .a], lt: 170), "RECENTER clears only LX")
@@ -834,7 +951,7 @@ struct GamepadTests {
         expect(!wf2.report.buttons.contains(.b), "RESET cannot fire before 700 ms")
         wf2.advanceRecovery(wfReset, now: 10.7)
         expect(wf2.report.buttons.contains(.b), "RESET fires at the threshold")
-        expect(wf2.keyboardReport(for: .keyboard).keys.contains(.r), "digital RESET asserts R after the same hold")
+        expect(keys(wf2).contains(.r), "digital RESET asserts R after the same hold")
         expectEqual(wf2.recoveryDeadline(for: wfReset), nil, "RESET does not fire twice within one hold")
         wf2.end(wfReset)
         wf2.advanceRecovery(otherReset, now: 11)
@@ -850,17 +967,17 @@ struct GamepadTests {
         expect(!wf2.report.buttons.contains(.b), "leaving RESET cancels even after re-entry")
 
         _ = wf2.begin(wfReset, in: .recovery, now: 15)
-        _ = wf2.begin(detent, in: .gear(.first), now: 15)
         wf2.advanceRecovery(wfReset, now: 16)
+        tap(.first, in: &wf2)
         _ = wf2.begin(wfThrottle, in: .throttle, level: 160, now: 16)
         wf2.updateSteering(multiply(quaternion(1, 0, 0, degrees: 50), turnedWF2))
-        expectEqual(wf2.keyboardReport(for: .keyboard).keys, [.digit1, .d, .s, .w, .space, .c],
+        expectEqual(keys(wf2), [.digit1, .d, .s, .w, .space, .c],
                     "six-key rollover keeps gear and drive ahead of reset")
         wf2.neutralize()
         wf2.advanceRecovery(wfReset, now: 17)
         wf2.move(wfThrottle, to: .throttle, level: 255)
         expectEqual(wf2.report, .zero, "stale timers and touches cannot reassert input after release")
-        expectEqual(wf2.keyboardReport(for: .keyboard), .zero, "lifecycle also clears keys and detent")
+        expectEqual(wf2.output(for: .keyboard), .keyboard(.zero), "lifecycle also clears keys and detent")
         expectEqual(wf2.limit, 90, "lifecycle does not overwrite the selected limit")
         _ = wf2.begin(UUID(), in: .throttle, level: 255, now: 17)
         wf2.updateSteering(turnedWF2)

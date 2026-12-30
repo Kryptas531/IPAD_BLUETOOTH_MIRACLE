@@ -49,14 +49,15 @@ Menu releases the controls, shows both HID subscriptions, and lets you explicitl
 
 1. **Windows first:** Run `joy.cpl` → select the iPad joystick → **Properties / Test**.
    In Analog mode, check left/right steering, gradual travel and simultaneous brake/throttle,
-   and check all six buttons below. Hold and release buttons together with the pedals. A green
+   and check buttons 1–14 below. Hold and release buttons together with the pedals. A green
    gamepad status means subscription, not that Windows or WF2 processed a report. If no controller
    is listed, check pairing and the gamepad subscription; a keyboard-only pairing is not Analog.
-   **If Windows still shows only three buttons after updating**, it may have cached the old HID
+   **If Windows shows fewer than 14 buttons after updating**, it may have cached the old HID
    map. Remove the paired BTRemote device in Windows Bluetooth settings, pair it again, and
    recheck `joy.cpl` before binding.
-2. **WF2 → Controls:** select the iPad controller for Analog axes/buttons if the title shows it.
-   Clear conflicting bindings as appropriate and capture each by operating just that control:
+2. **WF2 → Settings → Controls:** choose the **Wheel** input/profile and select the iPad joystick
+   if the game lists it. Set the transmission/shifter to manual H-pattern if available. Clear
+   conflicting bindings and capture each input by operating only that control:
 
    | Action | Analog | Keyboard (digital) |
    | --- | --- | --- |
@@ -65,19 +66,22 @@ Menu releases the controls, shows both HID subscriptions, and lets you explicitl
    | Handbrake (B) / RESET / clutch | HID buttons 1 / 2 / 3, respectively | Space / R / C |
    | Rear view (A), both layouts | HID button 4 | Disabled (no key) |
    | Paddles: shift down (X −) / up (Y +) | HID buttons 5 / 6; no parallel Q / E | Q / E |
-   | Direct gears 1–6 / reverse | 1–6 / V via keyboard, held at the detent | Same |
-   | Neutral | Clears the held gear; also sends N while touched if Neutral can be bound | Same |
+   | Direct gears 1–6 / reverse | HID buttons 7–12 / 13, respectively | 1–6 / V |
+   | Neutral | HID button 14 (optional) | N (optional) |
 
    These are transmitted inputs, **not verified WF2 defaults**. Windows may use different
    axis labels; identify each by moving only that control. Hold RESET for 0.7 s to bind it.
-   Paddles in Analog work without a keyboard subscription. H-Pattern gears still need a
-   keyboard subscription on the same host. If direct gear actions aren't exposed, use Paddles.
-   With Keyboard mode, verify key presses
-   and releases in a key tester before binding; then check that the game recognizes multiple
-   keys together. It is digital even though the on-screen control levels remain analog.
+   Analog sends no keyboard reports. Tap a detent or swipe through the center rail and lift
+   in the desired detent. The preview does not send input; R needs a direct tap or a swipe
+   down the rightmost lane from the center. A selected gear remains held until you select
+   another detent, fire RESET, or leave the mode or lose the link. Select N between gear
+   assignments so the previous gear is released. Leave Neutral unbound if WF2 has no Neutral
+   action; selecting N still releases the previous gear. If the game exposes only sequential
+   shift actions, use Paddles. Check Keyboard (digital) separately in a key tester; its HID
+   output is keyboard-only, even though the deck displays analog levels.
 3. **In-game or streamed:** verify with the game focused and any remote-play client in the
    path. This app is a Bluetooth HID joystick, not an Xbox/XInput bridge. If the client or
-   title ignores this joystick or disallows mixed joystick/keyboard input, explicitly try
+   title ignores this joystick or cannot bind it in Wheel, explicitly try
    **Menu → Keyboard (digital)** and rebind in WF2. If input works in Windows but not the game,
    record the working axes/keys and the selected in-game device/profile. Do not infer a mapping
    from the device name or from the link badge.

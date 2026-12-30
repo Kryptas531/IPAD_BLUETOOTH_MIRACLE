@@ -186,8 +186,8 @@ extension ConsumerReport {
 /// buttons can be asserted at the same time (SPEC §5.2 C).
 ///
 /// Field order and widths match the appended gamepad block of
-/// `HIDProfile.reportMapData`: `buttons` (six one-bit buttons, bits 6–7 padding) + four signed axis bytes + two unsigned trigger bytes = exactly
-/// 7 bytes, byte-aligned.
+/// `HIDProfile.reportMapData`: `buttons` (six one-bit buttons, bits 6–7 padding) + four signed axis bytes +
+/// two unsigned trigger bytes + one WF2 gear byte = 8 bytes, byte-aligned.
 ///
 /// `data` carries NO leading Report ID byte: every HOGP path sends the bare report
 /// payload on its own Report characteristic and the Report ID is carried by that
@@ -208,6 +208,8 @@ struct GamepadReport: Sendable, Equatable {
     /// Analog trigger 2: gas (SPEC §5.2 J).
     var rt: UInt8 = 0
 
+    var wf2Gear: WF2Gear?
+
     static let zero = GamepadReport()
 
     var data: Data {
@@ -219,7 +221,8 @@ struct GamepadReport: Sendable, Equatable {
             UInt8(bitPattern: Self.clampSigned(rx)),
             UInt8(bitPattern: Self.clampSigned(ry)),
             lt,
-            rt
+            rt,
+            wf2Gear?.rawValue ?? 0
         ])
     }
 
@@ -245,6 +248,12 @@ struct GamepadButtons: OptionSet, Sendable, Equatable {
     static let wf2RearView = GamepadButtons(rawValue: 1 << 3)
     static let wf2ShiftDown = GamepadButtons(rawValue: 1 << 4)
     static let wf2ShiftUp = GamepadButtons(rawValue: 1 << 5)
+}
+
+/// Report 7 gear byte: one latched Button usage 7–14, or zero when none is selected.
+enum WF2Gear: UInt8, CaseIterable, Sendable {
+    case first = 0x01, second = 0x02, third = 0x04, fourth = 0x08
+    case fifth = 0x10, sixth = 0x20, reverse = 0x40, neutral = 0x80
 }
 
 /// Which analog trigger a control drives: brake → LT, gas → RT (SPEC §5.2 J).

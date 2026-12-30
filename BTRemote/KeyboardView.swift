@@ -326,7 +326,7 @@ struct KeyboardView: View {
                     configureGyro()
                 }
             }
-            .onChange(of: wf2Link) { _ in
+            .onChange(of: wf2Link.recipients(for: wf2Route)) { _ in
                 if showsWF2 { restartWF2ForLinkChange() }
             }
             .onChange(of: lowEnergy.isHIDServiceAdded) { added in
@@ -554,7 +554,7 @@ struct KeyboardView: View {
             if showsWF2 {
                 let link = wf2Link
                 if wf2LandscapeVisible, !wf2MenuOpen, scenePhase == .active, link.canDrive(wf2Route) {
-                    gyro.startWF2(hid, route: wf2Route, hasKeyboard: link.canSendKeys(wf2Route))
+                    gyro.startWF2(hid, route: wf2Route)
                 } else if gyro.isWF2Active {
                     gyro.stop()
                 }

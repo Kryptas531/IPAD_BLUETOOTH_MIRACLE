@@ -65,7 +65,6 @@
                 return link.canDrive(route) ? ("KEYBOARD SUB", WF2Color.green) : ("NO KEYBOARD", WF2Color.amber)
             }
             if !link.canDrive(route) { return ("NO GAMEPAD", WF2Color.amber) }
-            if !link.canSendKeys(route) { return ("GAMEPAD ONLY", WF2Color.amber) }
             return ("GAMEPAD SUB", WF2Color.green)
         }
 
@@ -461,8 +460,8 @@
                 }
                 context.stroke(gate, with: .color(WF2Color.background), style: StrokeStyle(lineWidth: 15 * l.scale, lineCap: .round))
                 context.stroke(gate, with: .color(WF2Color.edge), style: StrokeStyle(lineWidth: 3 * l.scale, lineCap: .round))
-                if state.gear != .neutral {
-                    let selected = l.gear(state.gear)
+                if let gear = state.gear, gear != .neutral {
+                    let selected = l.gear(gear)
                     let x = selected.midX - l.rightTop.minX
                     let y = selected.midY - l.rightTop.minY
                     var active = Path()
@@ -474,20 +473,23 @@
             .wf2Placed(l.rightTop)
             ForEach(WF2Gear.allCases, id: \.self) { gear in
                 let isSelected = gear == state.gear
+                let isCandidate = gear == state.gearCandidate
                 let buttonSize = (gear == .neutral ? 28.0 : isSelected ? 56.0 : 47.0) * l.scale
-                Text(gear.rawValue)
+                Text(gear.label)
                     .font(.system(size: (gear == .neutral ? 14 : 25) * l.scale, weight: .bold))
                     .foregroundStyle(isSelected ? WF2Color.background : gear == .reverse ? WF2Color.red : WF2Color.text)
                     .frame(width: buttonSize, height: buttonSize)
                     .background(isSelected ? WF2Color.amber : gear == .neutral ? WF2Color.inset : WF2Color.edge.opacity(0.32), in: Circle())
                     .overlay {
-                        if isSelected, gear != .neutral {
-                            Circle().strokeBorder(WF2Color.amber, lineWidth: 2 * l.scale)
+                        if isCandidate || isSelected {
+                            Circle().strokeBorder(isCandidate ? WF2Color.ice : WF2Color.amber, lineWidth: 2 * l.scale)
                                 .padding(-5 * l.scale)
                         } else {
                             Circle().strokeBorder(WF2Color.edge, lineWidth: l.scale)
                         }
                     }
+                    .accessibilityLabel("Gear \(gear.label)")
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                     .wf2Placed(l.gear(gear))
             }
         }
@@ -576,11 +578,11 @@
                     }
                     Text("Gamepad: \(link.gamepads.isEmpty ? "not subscribed" : "subscribed")   •   Keyboard: \(link.keyboards.isEmpty ? "not subscribed" : "subscribed")")
                     if route == .analog {
-                        Text("Bind X / Z / Rz and buttons 1–6. Paddles use buttons 5/6 without a keyboard.")
+                        Text("In WF2 Wheel controls, bind X / Z / Rz, buttons 1–6 and H-Pattern buttons 7–13. Button 14 (N) is optional. No keyboard needed.")
                     } else {
-                        Text("Bind A/D steering, S/W brake/throttle, Space handbrake, C clutch, R reset and Q/E paddles. Rear view is disabled.")
+                        Text("Bind A/D, S/W, Space/C/R and Q/E. H-Pattern: 1–6 / V; N is optional. Rear view is disabled.")
                     }
-                    Text("H-Pattern uses keyboard 1–6 / V for gears, N for optional Neutral.\nSubscription does not confirm a game binding.")
+                    Text("Tap a detent, or swipe through the center and lift. For R, use the rightmost slot.\nSubscription does not confirm a game binding.")
                     HStack {
                         Button("Resume", action: resume).tint(WF2Color.green)
                         Button("Exit WF2", action: exit)
@@ -627,34 +629,59 @@
         required init?(coder: NSCoder) { return nil }
 
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-            // Deterministic last selection if UIKit reports simultaneous beginnings.
+            // The first accepted gate touch owns it; other fingers can still drive the pedals.
             for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
                 let point = touch.location(in: self)
                 guard let region = layout.region(at: point) else { continue }
                 let id = UUID()
                 ids[ObjectIdentifier(touch)] = (id, region)
-                gyro?.beginWF2Touch(id, in: region, level: layout.pedalLevel(at: point.y))
+                if region == .gate {
+                    gyro?.beginWF2Gate(id, at: point, layout: layout)
+                } else {
+                    gyro?.beginWF2Touch(id, in: region, level: layout.pedalLevel(at: point.y))
+                }
             }
         }
 
         override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
             for touch in touches {
                 guard let owned = ids[ObjectIdentifier(touch)] else { continue }
-                // Do not miss an excursion from RESET; only the latest pedal level needs to send.
-                let samples = owned.region == .recovery ? event?.coalescedTouches(for: touch) ?? [touch] : [touch]
+                // Keep the trajectory for the gate and RESET; pedals use the latest level.
+                let tracksPath = owned.region == .gate || owned.region == .recovery
+                let samples = tracksPath ? event?.coalescedTouches(for: touch) ?? [touch] : [touch]
                 for sample in samples {
                     let point = sample.location(in: self)
-                    gyro?.moveWF2Touch(owned.id, to: layout.region(at: point), level: layout.pedalLevel(at: point.y))
+                    if owned.region == .gate {
+                        gyro?.moveWF2Gate(owned.id, to: point)
+                    } else {
+                        gyro?.moveWF2Touch(owned.id, to: layout.region(at: point), level: layout.pedalLevel(at: point.y))
+                    }
                 }
             }
         }
 
-        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { release(touches) }
-        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { release(touches) }
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+            release(touches, event: event, cancelled: false)
+        }
 
-        private func release(_ touches: Set<UITouch>) {
-            let released = touches.compactMap { ids.removeValue(forKey: ObjectIdentifier($0))?.id }
-            gyro?.endWF2Touches(released)
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+            release(touches, event: event, cancelled: true)
+        }
+
+        private func release(_ touches: Set<UITouch>, event: UIEvent?, cancelled: Bool) {
+            var released: [UUID] = []
+            var gateLifts: [UUID: CGPoint] = [:]
+            for touch in touches {
+                guard let owned = ids.removeValue(forKey: ObjectIdentifier(touch)) else { continue }
+                released.append(owned.id)
+                if owned.region == .gate, !cancelled {
+                    for sample in (event?.coalescedTouches(for: touch) ?? []).dropLast() {
+                        gyro?.moveWF2Gate(owned.id, to: sample.location(in: self))
+                    }
+                    gateLifts[owned.id] = touch.location(in: self)
+                }
+            }
+            gyro?.endWF2Touches(released, gateLifts: gateLifts)
         }
     }
 #endif

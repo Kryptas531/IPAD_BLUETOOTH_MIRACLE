@@ -223,14 +223,14 @@ struct RacingSourceState: Sendable {
         private(set) var isWF2Active = false
         @Published private(set) var wf2Display = WF2Display()
         private var wf2Route: WF2Route = .analog
-        private var wf2HasKeyboard = false
         private var wf2LastGamepad = GamepadReport.zero
         private var wf2LastKeyboard = KeyboardReport.zero
 
         struct WF2Display: Equatable {
             var held = GamepadReport.zero
             var angle = 0
-            var gear = WF2Gear.neutral
+            var gear: WF2Gear?
+            var gearCandidate: WF2Gear?
             var limit = 120
             var holdingRecovery = false
         }
@@ -335,21 +335,20 @@ struct RacingSourceState: Sendable {
 
         // MARK: WF2 sources (SPEC §5.3)
 
-        func startWF2(_ hid: HIDInput, route: WF2Route, hasKeyboard: Bool) {
+        func startWF2(_ hid: HIDInput, route: WF2Route) {
             guard !isWF2Active else { return }
             stop()
             isWF2Active = true
             wf2Route = route
-            wf2HasKeyboard = hasKeyboard
             start(hid)
             // A previously inactive recipient may have missed the neutral on suspension.
             // Seed the new route before accepting fresh touches, but never replay held input.
             if route == .analog { hid.sendGamepad(.zero) }
-            if hasKeyboard { hid.sendKeyboard(.zero) }
+            if route == .keyboard { hid.sendKeyboard(.zero) }
         }
 
         func beginWF2Touch(_ id: UUID, in region: WF2Region, level: UInt8) {
-            guard isWF2Active, wf2Route.accepts(region, hasKeyboard: wf2HasKeyboard) else { return }
+            guard isWF2Active, wf2Route.accepts(region) else { return }
             let deadline = wf2.begin(id, in: region, level: level, now: ProcessInfo.processInfo.systemUptime)
             publishWF2()
             guard let deadline else { return }
@@ -379,9 +378,22 @@ struct RacingSourceState: Sendable {
             publishWF2()
         }
 
-        func endWF2Touches(_ ids: [UUID]) {
+        func beginWF2Gate(_ id: UUID, at point: CGPoint, layout: WF2Layout) {
+            guard isWF2Active else { return }
+            wf2.beginGate(id, at: point, layout: layout)
+            publishWF2()
+        }
+
+        func moveWF2Gate(_ id: UUID, to point: CGPoint) {
+            guard isWF2Active else { return }
+            wf2.moveGate(id, to: point)
+            publishWF2()
+        }
+
+        func endWF2Touches(_ ids: [UUID], gateLifts: [UUID: CGPoint]) {
             guard isWF2Active, !ids.isEmpty else { return }
             if ids.contains(where: { wf2.recoveryDeadline(for: $0) != nil }) { cancelWF2Recovery() }
+            for (id, point) in gateLifts { wf2.endGate(id, at: point) }
             wf2.end(ids)
             publishWF2()
         }
@@ -403,20 +415,23 @@ struct RacingSourceState: Sendable {
 
         private func publishWF2() {
             let report = wf2.report
-            if isWF2Active, wf2Route == .analog, wf2LastGamepad != report {
-                wf2LastGamepad = report
-                hid.sendGamepad(report)
-            }
-            if isWF2Active, wf2HasKeyboard {
-                let keyboard = wf2.keyboardReport(for: wf2Route)
-                if wf2LastKeyboard != keyboard {
-                    wf2LastKeyboard = keyboard
-                    hid.sendKeyboard(keyboard)
+            if isWF2Active {
+                switch wf2.output(for: wf2Route) {
+                case let .joystick(report):
+                    if wf2LastGamepad != report {
+                        wf2LastGamepad = report
+                        hid.sendGamepad(report)
+                    }
+                case let .keyboard(report):
+                    if wf2LastKeyboard != report {
+                        wf2LastKeyboard = report
+                        hid.sendKeyboard(report)
+                    }
                 }
             }
             let display = WF2Display(
-                held: report, angle: Int(wf2.angle.rounded()), gear: wf2.gear, limit: wf2.limit,
-                holdingRecovery: wf2.holdingRecovery
+                held: report, angle: Int(wf2.angle.rounded()), gear: wf2.gear,
+                gearCandidate: wf2.gearCandidate, limit: wf2.limit, holdingRecovery: wf2.holdingRecovery
             )
             if wf2Display != display { wf2Display = display }
         }

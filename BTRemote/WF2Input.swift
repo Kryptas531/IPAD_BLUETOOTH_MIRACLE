@@ -9,19 +9,24 @@ enum WF2Route: String {
     case analog = "Analog"
     case keyboard = "Keyboard (digital)"
 
-    func accepts(_ region: WF2Region, hasKeyboard: Bool) -> Bool {
-        switch region {
-        case .rearView: self == .analog
-        case .down, .up: self == .analog || hasKeyboard
-        case .gear: hasKeyboard
-        default: true
-        }
+    func accepts(_ region: WF2Region) -> Bool {
+        region != .rearView || self == .analog
     }
 }
 
-enum WF2Gear: String, CaseIterable {
-    case first = "1", second = "2", third = "3", fourth = "4", fifth = "5", sixth = "6"
-    case neutral = "N", reverse = "R"
+extension WF2Gear {
+    var label: String {
+        switch self {
+        case .first: "1"
+        case .second: "2"
+        case .third: "3"
+        case .fourth: "4"
+        case .fifth: "5"
+        case .sixth: "6"
+        case .reverse: "R"
+        case .neutral: "N"
+        }
+    }
 
     var key: Keycode {
         switch self {
@@ -39,7 +44,7 @@ enum WF2Gear: String, CaseIterable {
 
 enum WF2Region: Equatable {
     case brake, throttle, handbrake, clutch, recovery, rearView, down, up
-    case gear(WF2Gear)
+    case gate
 }
 
 struct WF2Link: Equatable {
@@ -48,13 +53,12 @@ struct WF2Link: Equatable {
     let gamepads: Set<UUID>
     let keyboards: Set<UUID>
 
-    func canDrive(_ route: WF2Route) -> Bool {
-        service && !(route == .analog ? gamepads : keyboards).isEmpty
+    func recipients(for route: WF2Route) -> Set<UUID> {
+        guard service else { return [] }
+        return route == .analog ? gamepads : keyboards
     }
 
-    func canSendKeys(_ route: WF2Route) -> Bool {
-        canDrive(route) && (route == .keyboard || !gamepads.isDisjoint(with: keyboards))
-    }
+    func canDrive(_ route: WF2Route) -> Bool { !recipients(for: route).isEmpty }
 }
 
 /// Design-space rectangles are shared by SwiftUI drawing and the multi-touch hit test.
@@ -95,6 +99,12 @@ struct WF2Layout: Equatable {
         }
     }
 
+    var gateRail: CGRect { rect(851, 164, 306, 34) }
+
+    func detent(at point: CGPoint) -> WF2Gear? {
+        WF2Gear.allCases.first { gear($0).contains(point) }
+    }
+
     func region(at point: CGPoint) -> WF2Region? {
         if brake.contains(point) { return .brake }
         if throttle.contains(point) { return .throttle }
@@ -108,7 +118,7 @@ struct WF2Layout: Equatable {
             if leftStrip.contains(point) { return .clutch }
         case .hPattern:
             if leftTop.contains(point) { return .clutch }
-            for gear in WF2Gear.allCases where self.gear(gear).contains(point) { return .gear(gear) }
+            if rightTop.contains(point) { return .gate }
         }
         return nil
     }
@@ -119,6 +129,70 @@ struct WF2Layout: Equatable {
         let normalized = max(0, min(1, (770 * scaleY - y) / travel))
         return UInt8((normalized * 255).rounded())
     }
+}
+
+/// Tracks one H-gate finger. Movement only previews; lifting commits.
+private struct WF2GateGesture {
+    let id: UUID
+    let start: CGPoint
+    let layout: WF2Layout
+    private(set) var candidate: WF2Gear?
+    private var previous: CGPoint
+    private var isTap = true
+    private var crossedRail = false
+    private var isInvalid = false
+    private var inReverseLane = false
+
+    init(id: UUID, point: CGPoint, layout: WF2Layout) {
+        self.id = id
+        start = point
+        previous = point
+        self.layout = layout
+        candidate = layout.detent(at: point)
+        crossedRail = layout.gateRail.contains(point)
+    }
+
+    mutating func move(to point: CGPoint) {
+        guard !isInvalid else { return }
+        let rail = layout.gateRail
+        let reverse = layout.gear(.reverse)
+        let delta = hypot((point.x - start.x) / layout.scaleX, (point.y - start.y) / layout.scaleY)
+        isTap = isTap && delta <= 12
+
+        func crossingX(at y: CGFloat) -> CGFloat? {
+            guard previous.y != point.y,
+                  (min(previous.y, point.y)...max(previous.y, point.y)).contains(y) else { return nil }
+            return previous.x + (point.x - previous.x) * (y - previous.y) / (point.y - previous.y)
+        }
+
+        if !layout.rightTop.contains(point) {
+            // Leaving the panel invalidates the entire gesture; a new touch can try again.
+            candidate = nil
+            isInvalid = true
+            return
+        }
+        let railX = rail.minX...rail.maxX
+        crossedRail = crossedRail || rail.contains(point) || crossingX(at: rail.midY).map(railX.contains) == true
+        let reverseX = reverse.minX..<reverse.maxX
+        if point.y < rail.maxY || !reverseX.contains(point.x) {
+            inReverseLane = false
+        } else if crossedRail, previous.y <= rail.maxY,
+                  let x = crossingX(at: rail.maxY), reverseX.contains(x) {
+            inReverseLane = true
+        }
+
+        candidate = nil
+        if let gear = layout.detent(at: point),
+           (isTap && gear == layout.detent(at: start)) || (crossedRail && (gear != .reverse || inReverseLane)) {
+            candidate = gear
+        }
+        previous = point
+    }
+}
+
+enum WF2Output: Equatable {
+    case joystick(GamepadReport)
+    case keyboard(KeyboardReport)
 }
 
 struct WF2Input {
@@ -137,12 +211,14 @@ struct WF2Input {
     private var wrappedAngle = 0.0
     private var physicalAngle = 0.0
     private(set) var limit = 120
-    private(set) var gear = WF2Gear.neutral
+    private var gate: WF2GateGesture?
+    private(set) var gear: WF2Gear?
+    var gearCandidate: WF2Gear? { gate?.candidate }
     var angle: Double { max(-Double(limit), min(Double(limit), physicalAngle)) }
     var holdingRecovery: Bool { recovery != nil }
 
     var report: GamepadReport {
-        var report = GamepadReport(lx: Int8((angle / Double(limit) * 127).rounded()))
+        var report = GamepadReport(lx: Int8((angle / Double(limit) * 127).rounded()), wf2Gear: gear)
         for hold in holds.values {
             switch hold.region {
             case .brake: report.lt = max(report.lt, hold.level)
@@ -159,31 +235,44 @@ struct WF2Input {
         return report
     }
 
-    func keyboardReport(for route: WF2Route) -> KeyboardReport {
-        func holding(_ region: WF2Region) -> Bool { holds.values.contains { $0.region == region } }
-        var keys: [Keycode] = []
-        if gear != .neutral || holding(.gear(.neutral)) { keys.append(gear.key) }
-        if route == .keyboard {
-            let gamepad = report
-            if gamepad.buttons.contains(.wf2ShiftDown) { keys.append(.q) }
-            if gamepad.buttons.contains(.wf2ShiftUp) { keys.append(.e) }
-            if angle <= -0.12 * Double(limit) { keys.append(.a) }
-            if angle >= 0.12 * Double(limit) { keys.append(.d) }
-            if gamepad.lt >= 64 { keys.append(.s) }
-            if gamepad.rt >= 64 { keys.append(.w) }
-            if gamepad.buttons.contains(.wf2Handbrake) { keys.append(.space) }
-            if gamepad.buttons.contains(.wf2Clutch) { keys.append(.c) }
-            if gamepad.buttons.contains(.wf2Reset) { keys.append(.r) }
-        }
-        return KeyboardReport(keys: Array(keys.prefix(6)))
+    func output(for route: WF2Route) -> WF2Output {
+        let gamepad = report
+        guard route == .keyboard else { return .joystick(gamepad) }
+        var keys: [Keycode] = gear.map { [$0.key] } ?? []
+        if gamepad.buttons.contains(.wf2ShiftDown) { keys.append(.q) }
+        if gamepad.buttons.contains(.wf2ShiftUp) { keys.append(.e) }
+        if angle <= -0.12 * Double(limit) { keys.append(.a) }
+        if angle >= 0.12 * Double(limit) { keys.append(.d) }
+        if gamepad.lt >= 64 { keys.append(.s) }
+        if gamepad.rt >= 64 { keys.append(.w) }
+        if gamepad.buttons.contains(.wf2Handbrake) { keys.append(.space) }
+        if gamepad.buttons.contains(.wf2Clutch) { keys.append(.c) }
+        if gamepad.buttons.contains(.wf2Reset) { keys.append(.r) }
+        return .keyboard(KeyboardReport(keys: Array(keys.prefix(6))))
+    }
+
+    mutating func beginGate(_ id: UUID, at point: CGPoint, layout: WF2Layout) {
+        guard gate == nil, layout.shifter == .hPattern, layout.rightTop.contains(point) else { return }
+        gate = WF2GateGesture(id: id, point: point, layout: layout)
+    }
+
+    mutating func moveGate(_ id: UUID, to point: CGPoint) {
+        guard gate?.id == id else { return }
+        gate?.move(to: point)
+    }
+
+    mutating func endGate(_ id: UUID, at point: CGPoint) {
+        guard gate?.id == id else { return }
+        gate?.move(to: point)
+        if let selected = gate?.candidate { gear = selected }
+        gate = nil
     }
 
     /// Returns a deadline only when the touch acquired the sole recovery target.
     mutating func begin(_ id: UUID, in region: WF2Region, level: UInt8 = 0, now: TimeInterval) -> TimeInterval? {
-        guard holds[id] == nil else { return nil }
+        guard region != .gate, holds[id] == nil else { return nil }
         if region == .recovery, recovery != nil { return nil }
         holds[id] = Hold(region: region, level: level)
-        if case let .gear(selected) = region { gear = selected }
         guard region == .recovery else { return nil }
         let deadline = now + Self.recoveryHold
         recovery = (id, deadline, false)
@@ -201,6 +290,7 @@ struct WF2Input {
     mutating func end(_ id: UUID) {
         holds.removeValue(forKey: id)
         if recovery?.id == id { recovery = nil }
+        if gate?.id == id { gate = nil }
     }
 
     /// Apply one UIKit end/cancel batch before publishing its resulting state.
@@ -216,6 +306,8 @@ struct WF2Input {
     mutating func advanceRecovery(_ id: UUID, now: TimeInterval) {
         guard let deadline = recoveryDeadline(for: id), now >= deadline else { return }
         recovery?.fired = true
+        gate = nil
+        gear = nil
     }
 
     mutating func setLimit(_ limit: Int) {
@@ -253,7 +345,8 @@ struct WF2Input {
     mutating func neutralize() {
         holds.removeAll()
         recovery = nil
-        gear = .neutral
+        gear = nil
+        gate = nil
         clearSteering()
     }
 }

@@ -70,7 +70,7 @@ extension ReportID {
 
 /// HID report map: the original 239 bytes (report IDs 1–6, byte-identical to the
 /// pre-§5.2 map) plus the strictly additive fixed-length gamepad block (report ID 7),
-/// 303 bytes in total.
+/// 319 bytes in total.
 extension HIDProfile {
     static let reportMapData = Data([
         // mouse, Report ID 1 (52 bytes)
@@ -206,7 +206,7 @@ extension HIDProfile {
         // gamepad (Screamer racing, SPEC §5.2), Report ID 7: strictly additive block
         // appended after the unchanged 239 bytes above. One fixed-length input report
         // carries the whole controller state: 1 button byte + 4 signed axis bytes +
-        // 2 unsigned trigger bytes = 7 bytes.
+        // 2 unsigned trigger bytes + 1 WF2 gear byte = 8 bytes.
         0x05, 0x01, // Usage Page (Generic Desktop)
         0x09, 0x04, // Usage (Game Pad)
         0xA1, 0x01, // Collection (Application)
@@ -238,6 +238,14 @@ extension HIDProfile {
         0x15, 0x00, //   Logical Min (0)
         0x26, 0xFF, 0x00, // Logical Max (255)
         0x81, 0x02, //   Input (Data,Var,Abs): two unsigned trigger axes
+        0x05, 0x09, //   Usage Page (Button)
+        0x19, 0x07, //   Usage Min (Button 7 = WF2 gear 1)
+        0x29, 0x0E, //   Usage Max (Button 14 = WF2 neutral)
+        0x75, 0x01, //   Report Size (1)
+        0x95, 0x08, //   Report Count (8)
+        0x15, 0x00, //   Logical Min (0)
+        0x25, 0x01, //   Logical Max (1)
+        0x81, 0x02, //   Input (Data,Var,Abs): eight direct-gear buttons
         0xC0 // End Collection
     ])
 }
