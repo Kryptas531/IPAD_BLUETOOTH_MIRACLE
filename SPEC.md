@@ -84,8 +84,11 @@ proves it is necessary (§5.2 D). No `Info.plist`/`entitlements.plist` change is
 
 The coordinated §5.3 exception is restricted to subscription identity bookkeeping in
 `BTRemote/LowEnergy/HIDPeripheral.swift` and its pure ledger in `HIDReports.swift`, plus the
-keyboard-only backpressure and lifecycle correction below. Do not change descriptors, report
-encoding, other report queues, or transport configuration.
+keyboard-only backpressure and lifecycle correction below; that correction does not change
+descriptors, report encoding, other report queues, or transport configuration. The WF2 face buttons
+in §5.3 separately authorize exactly three value-byte changes in Report ID 7's descriptor (Usage
+Maximum, Report Count and padding Report Size) and extending its button-byte encoder. Report IDs
+1–6, axes, report sizes, BLE services, subscription/queue behavior and configuration are unchanged.
 
 ## 5. IMPLEMENTED and CONTRACT-DEFINED behavior
 (§5.1 code now EXISTS in current main — implemented per spec `b9caa6d` in `1284aca` with fixes
@@ -295,8 +298,9 @@ neither `7be857e` nor those tests has been compiled or run on this Windows host 
 - **C. Report shape (static map, fixed length, signed and clamped fields).** Exactly one
   fixed-length input report carries the whole controller state at once, so one BLE notification can
   express stick + triggers + buttons together. Plan of record, fields in this order: `buttons`
-  bitmap (bit0 = A, bit1 = B, bit2 = X — **at least three** independent ability bits; bit3–bit7
-  reserved, always sent 0); `lx` signed (left-stick X, from gyro); `ly` signed (left-stick Y,
+  bitmap (bit0 = A, bit1 = B, bit2 = X — the three Screamer ability bits; bit3–bit6 are
+  used only by WF2 §5.3; bit7 is padding and always sent 0); `lx` signed (left-stick X, from
+  gyro); `ly` signed (left-stick Y,
   unused, stays neutral 0); `rx` signed (right-stick X, from the floating drag); `ry` signed
   (right-stick Y, unused, stays neutral 0); `lt` unsigned (brake); `rt` unsigned (gas).
   **There is no leading Report ID byte in the payload.** Verified in the existing code at `1519ee6`:
@@ -315,7 +319,7 @@ neither `7be857e` nor those tests has been compiled or run on this Windows host 
   Fields must use **standard Generic Desktop usages**, and the right stick must not be conflated with
   `Rz`: recommended arrangement is `lx` = X (0x30), `ly` = Y (0x31), `rx` = Rx (0x33), `ry` = Ry
   (0x34) — one standard axis pair per stick — with `lt` = Z (0x32) and `rt` = Rz (0x35) as the two
-  analog trigger axes; buttons stay Usage Page Button (0x09 0x01 / 0x02 / 0x03, one bit each). This
+  analog trigger axes; buttons stay on Usage Page Button (one bit each). This
   arrangement is the recommended starting point, not an assumption: the implementation commit must
   justify the final usage assignment against the **actual Windows mapping** observed on the real
   device (which axes Windows/Screamer bind for the gamepad) and may re-order the fields there, as long
@@ -486,7 +490,9 @@ Exit restores the prior GAME source. The full landscape iPad deck has a dark thr
 left brake, right throttle/handbrake, live steering wheel and LX bar at center, center-top
 dashboard, and top mode switch / input link / Menu. Paddles places large −/+ targets above
 clutch and handbrake; H-Pattern places the large clutch and steering limits on the left, and
-1–6/N/R shift gate on the right. Recenter and hold-to-reset are separate below the wheel.
+1–6/N/R shift gate on the right. Both layouts place the same compact Xbox-style face-button
+diamond beside the handbrake: A below, B right, X left, Y above. These targets do not overlap each
+other, pedals, the handbrake, or shift targets. Recenter and hold-to-reset are separate below the wheel.
 
 - **Pedals and ownership.** The vertical scale on each pedal maps absolute finger position
   linearly from bottom (0%) to top (100%), independently and simultaneously; the finger belongs
@@ -500,8 +506,12 @@ clutch and handbrake; H-Pattern places the large clutch and steering limits on t
   only steering. With no motion sample, steering is centered and unavailable.
 - **Report paths and provisional bindings.** Default **Analog** uses existing gamepad Report
   ID 7: X/LX steer, Z/LT brake, Rz/RT throttle, buttons 1/2/3 handbrake/reset/clutch.
-  The descriptor has only three buttons; paddles and gear positions use existing keyboard
-  reports. −/+ send Q/E while held; the H gate detents hold exactly one of 1–6 or V (reverse)
+  Face buttons A/B/X/Y are independent joystick buttons **4/5/6/7**, respectively (bits 3–6).
+  Each is held from touch-down until its owning touch ends or is cancelled; moving never
+  acquires another target. Several face buttons coexist with each other and all driving inputs.
+  They never emit keyboard letters in either mode; the diamond is visibly disabled in Keyboard
+  (digital) or without an Analog gamepad subscription. Paddles and gear positions still use
+  existing keyboard reports. −/+ send Q/E while held; the H gate detents hold exactly one of 1–6 or V (reverse)
   until changed. N releases the detent; it also sends N while touched for games that expose
   a direct Neutral binding. H gate highlight is a local selection, not a real gear reading.
   An explicit **Keyboard (digital)** fallback is available from Menu for hosts without a
@@ -510,7 +520,14 @@ clutch and handbrake; H-Pattern places the large clutch and steering limits on t
   shift keys; on-screen levels still show input position. The existing keyboard report
   has six-key rollover; shift keys and drive controls take precedence over clutch/reset
   if more than six keys are requested. Neither mode is a verified factory game mapping.
-  Never auto-switch, emulate XInput, or alter the HID descriptor/BLE/companion in this scope.
+  Never auto-switch or emulate XInput. To expose the four face buttons to the host, the
+  existing Report ID 7 Generic Desktop Game Pad application (Usage 0x04) declares button usages
+  1–7 (maximum/count 7), plus one constant padding bit. The seven-byte payload (no leading ID),
+  Report Reference [7, 1], all axes, and every other byte of the report map are unchanged.
+  An already-paired Windows host may cache the old three-button map even though its length did
+  not change. If `joy.cpl` still shows three buttons after the update, remove the paired BTRemote
+  device in Windows Bluetooth settings and pair it again before binding. No other change to
+  the HID/BLE transport or companion is in scope.
 - **Connection and release.** Show whether the HID service is available, a host is active,
   and gamepad input is subscribed; never claim the game acknowledged input. Analog sends
   only with an active gamepad recipient. Keyboard sends only with an active keyboard recipient (Report ID 2 or boot keyboard
@@ -531,9 +548,11 @@ clutch and handbrake; H-Pattern places the large clutch and steering limits on t
   has no WF2 telemetry feed, so these show dashes, the shift LEDs stay dark, and the
   tachometer's red-zone artwork is static. There is no Demo state with invented values.
 - **Acceptance.** On iPad and Windows: compare both rendered layouts against the approved
-  Paddles/H-Pattern PNGs; verify sign, full lock at every limit, simultaneous mixed inputs,
-  detent and independent releases, and Reset timing/lifecycle. First prove Windows input
-  in a controller tester and keyboard input capture, then bind and verify in WF2.
+  Paddles/H-Pattern PNGs with the diamond addition above; verify sign, full lock at every limit,
+  simultaneous mixed inputs, detent and independent releases, and Reset timing/lifecycle.
+  In a controller tester, verify distinct buttons 4–7 (including simultaneous holds with axes and
+  buttons 1–3) and releases. In keyboard capture, verify the four face labels never type letters,
+  including in Keyboard (digital). Only then bind and verify in WF2.
   A subscribed gamepad is not necessarily usable by WF2 or a cloud/remote-play client;
   failure of host enumeration, mixed input or direct gear bindings is a physical blocker
   to report, not grounds for a silent transport rewrite.
